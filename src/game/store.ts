@@ -26,9 +26,13 @@ export interface Settings {
   quality: 'low' | 'medium' | 'high' | 'ultra'; sens: number; adsSens: number; invertY: boolean; fov: number;
   master: number; music: number; sfx: number; ambient: number; survival: 'off' | 'light' | 'normal';
   minimap: boolean; compass: boolean; markers: boolean; bindings: Record<string, string>; autosave: boolean;
+  /** сила тряски камеры (урон, взрывы), 0 — выключена */
+  shake: number;
+  /** покачивание камеры при ходьбе, 0 — выключено */
+  bob: number;
 }
 const loadSettings = (): Settings => {
-  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true };
+  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true, shake: 1, bob: 1 };
   try {
     const raw = localStorage.getItem('archon.settings');
     if (raw) { const p = JSON.parse(raw); return { ...def, ...p, bindings: { ...DEFAULT_BINDINGS, ...(p.bindings || {}) } }; }
@@ -324,16 +328,19 @@ export const useGame = create<Game>((set, get) => ({
 
 // ---- HUD store (частые обновления из движка, отдельно от тяжёлых меню) ----
 export interface HudTarget { x: number; y: number; name: string; hp: number; chance: number }
-interface Hud {
+/** Вид попадания — от него зависит цвет и форма хитмаркера. */
+export type HitKind = 'hit' | 'head' | 'kill' | 'armor';
+
+export interface Hud {
   mag: number; reserve: number; weapon: string; interact: string | null; interactLocked: boolean; threat: number; aim: boolean;
   yaw: number; px: number; pz: number; py: number; tactical: boolean; ap: number; maxAp: number; phase: 'player' | 'enemy';
-  targets: HudTarget[]; locked: boolean; hitMark: number; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
+  targets: HudTarget[]; locked: boolean; hitMark: number; /** what the last shot did: plain hit, head, kill or armour */ hitKind: HitKind; critical: boolean; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
   enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; held: string | null; speed: number; hurt: number; contextLost: boolean;
   stamina: number; awareness: number; hurtDir: number | null;
 }
 export const useHud = create<Hud>(() => ({
   mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
-  maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
+  maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, hitKind: 'hit', critical: false, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
   backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null,
 }));
 

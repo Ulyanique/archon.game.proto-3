@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useGame, useHud } from '@/game/store';
+import { useGame, useHud, type HitKind } from '@/game/store';
 import { ITEMS } from '@/game/data';
 import { QUESTS } from '@/game/content';
 import { areasNear } from '@/game/terrain';
@@ -56,11 +56,48 @@ function Minimap() {
   return <canvas ref={ref} width={150} height={150} className="rounded-full" />;
 }
 
+
+/**
+ * Хитмаркер. Вид попадания читается мгновенно, без текста:
+ * обычное — четыре коротких штриха, голова — крупнее и жёлтым,
+ * убийство — крест и красный, броня — ромб (попадание прошло, но урона мало).
+ */
+function HitMark({ kind, big, critical }: { kind: HitKind; big: boolean; critical: boolean }) {
+  const color = kind === 'kill' ? '#ff3b2f' : kind === 'head' ? '#ffcf4a' : kind === 'armor' ? '#9fb4c8' : '#e8e2d0';
+  const size = big ? 34 : 22;
+  const thick = big ? 3 : 2;
+  const anim = kind === 'kill' ? 'hitmark-kill 0.45s ease-out forwards' : 'hitmark 0.32s ease-out forwards';
+  if (kind === 'armor') {
+    return (
+      <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ animation: anim }}>
+        <div style={{ width: size * 0.6, height: size * 0.6, border: `${thick}px solid ${color}`, transform: 'rotate(45deg)', opacity: 0.9 }} />
+      </div>
+    );
+  }
+  const arm = (rot: number) => (
+    <div
+      key={rot}
+      style={{
+        position: 'absolute', left: '50%', top: '50%', width: thick, height: size * 0.34,
+        background: color, borderRadius: 1,
+        transform: `translate(-50%,-50%) rotate(${rot}deg) translateY(${-size * 0.3}px)`,
+        boxShadow: critical ? `0 0 6px ${color}` : 'none',
+      }}
+    />
+  );
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: size, height: size, animation: anim }}>
+      {[45, 135, 225, 315].map(arm)}
+      {kind === 'kill' && <div style={{ position: 'absolute', inset: -6, border: `1px solid ${color}`, borderRadius: '50%', opacity: 0.5 }} />}
+    </div>
+  );
+}
+
 export function HUD() {
   // Точечные подписки: движок пишет HUD 10 раз в секунду, и при подписке на весь стор
   // React перерисовывал бы всё дерево HUD на каждое обновление (включая миникарту).
   const hud = useHud(useShallow((x) => ({
-    yaw: x.yaw, px: x.px, pz: x.pz, tactical: x.tactical, hurt: x.hurt, aim: x.aim, hitMark: x.hitMark,
+    yaw: x.yaw, px: x.px, pz: x.pz, tactical: x.tactical, hurt: x.hurt, aim: x.aim, hitMark: x.hitMark, hitKind: x.hitKind, critical: x.critical,
     interact: x.interact, threat: x.threat, phase: x.phase, targets: x.targets, held: x.held,
     mag: x.mag, reserve: x.reserve, weapon: x.weapon, reloading: x.reloading, flash: x.flash,
     locked: x.locked, contextLost: x.contextLost, area: x.area, fps: x.fps, chunks: x.chunks, bodies: x.bodies,
@@ -137,7 +174,7 @@ export function HUD() {
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
           <div className={cn('rounded-full bg-white/80 transition-all', hud.aim ? 'h-1 w-1' : 'h-1.5 w-1.5')} />
           {!hud.aim && <div className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/25" />}
-          {hud.hitMark > 0 && <div className="absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-[#d8452f]" />}
+          {hud.hitMark > 0 && <HitMark kind={hud.hitKind} big={hud.hitMark > 1} critical={hud.critical} />}
         </div>
       )}
       {/* индикатор скрытности: враг заметил вас настолько, насколько заполнен глаз */}

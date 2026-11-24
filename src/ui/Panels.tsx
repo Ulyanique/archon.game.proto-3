@@ -378,6 +378,8 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
         <Slider l="Окружение" v={s.ambient} min={0} max={1} step={0.05} onChange={(n) => up({ ambient: n })} fmt={(n) => Math.round(n * 100) + '%'} />
         <div className="text-[11px] uppercase tracking-widest text-[#e3a23c]">Игра</div>
         <div className="flex items-center gap-2 text-sm"><span className="text-[#9fb0a6]">Выживание:</span>{(['off', 'light', 'normal'] as const).map((m) => <Btn key={m} variant={s.survival === m ? 'amber' : 'default'} onClick={() => up({ survival: m })}>{{ off: 'Выкл', light: 'Лёгкое', normal: 'Обычное' }[m]}</Btn>)}</div>
+        <Slider l="Тряска камеры" v={s.shake} min={0} max={1} step={0.1} onChange={(n) => up({ shake: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
+        <Slider l="Покачивание при ходьбе" v={s.bob} min={0} max={1} step={0.1} onChange={(n) => up({ bob: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
         {(['minimap', 'compass', 'markers', 'autosave'] as const).map((k) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={s[k]} onChange={(e) => up({ [k]: e.target.checked } as any)} />{{ minimap: 'Мини-карта', compass: 'Компас', markers: 'Маркеры заданий', autosave: 'Автосохранение' }[k]}</label>)}
         <div className="border border-[#1d2420] p-2 text-[10px] leading-4 text-[#7d8a82]">Облачная синхронизация (Supabase): не настроена — игра полностью локальная, сохранения в IndexedDB с контрольными суммами и резервной копией.</div>
       </div>

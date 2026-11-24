@@ -202,7 +202,8 @@ export class Actor {
       ctx.audio?.hit(pos, this.st.machine);
     }
     if (src === 'player') {
-      ctx.hitMark?.(part === 'head' || dealt > 60);
+      const kind = this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : this.st.resist > 0.25 && !this.st.machine ? 'armor' : 'hit';
+      ctx.hitMark?.(part === 'head' || dealt > 60 || this.hp <= 0, kind, dealt > 60);
       ctx.engine?.hitStopFor?.(this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : 'body');
       if (this.faction === 'friendly') ctx.onCrime?.(this, this.hp <= 0);
       if (this.st.machine) this.provoked = true;

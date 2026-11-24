@@ -11,6 +11,8 @@ import { Combat } from './combat';
 import { AudioManager } from './audio';
 import { makeSky, Particles, skyAt, shared, mats } from './gfx';
 import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
+import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
+import { newRecoil, addRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
 import { getDialogue, RADIO_LINES } from './content';
@@ -36,6 +38,9 @@ export class Engine {
   playerBody!: RAPIER.RigidBody; playerCol!: RAPIER.Collider; halfH = 0.45; crouched = false; grounded = false; coyote = 0; jumpBuf = 0; prevVy = 0; airVy = 0;
   yaw = 0; pitch = 0; stamina = 100; sprinting = false; eyeH = 1.55; speedNow = 0; stepDist = 0; alive = true; flashOn = false; aim = false; aimT = 0;
   prevP = V(); curP = V(); eye = V(); fwd = V(0, 0, -1); kick = 0; bloom = 0; bob = 0; hurtT = 0;
+  // камера: фаза покачивания привязана к пройденному расстоянию, а не ко времени
+  bobDist = 0; roll = 0; landT = 99; landVy = 0; strafeT = 0; prevYaw = 0; yawVel = 0;
+  recoil = newRecoil(); sinceShot = 99;
   // ввод
   keys = new Set<string>(); fireHeld = false; fireClick = false; padPrev: boolean[] = []; locked = false; interactT = 0; target: any = null; propHint: Prop | null = null;
   // оружие
@@ -129,7 +134,8 @@ export class Engine {
     ctx.hasPerk = (id: string) => useGame.getState().hasPerk(id);
     ctx.critChance = () => 0.03 + useGame.getState().character.special.LCK * 0.012;
     ctx.notify = (t: string, k?: any) => useGame.getState().notify(t, k);
-    ctx.hitMark = (big: boolean) => useHud.setState({ hitMark: big ? 2 : 1 });
+    ctx.hitMark = (big: boolean, kind?: 'hit' | 'head' | 'kill' | 'armor', critical?: boolean) =>
+      useHud.setState({ hitMark: big ? 2 : 1, hitKind: kind ?? 'hit', critical: !!critical });
     ctx.removeProp = (p: Prop, rec: boolean) => this.removeProp(p, rec);
     ctx.spawnDebris = (pos: THREE.Vector3) => this.spawnDebris(pos);
     ctx.player = { pos: this.curP, eye: this.eye, fwd: this.fwd, alive: true, crouch: false, sprint: false, speed: 0, stealth: 0, flashlight: false };
@@ -447,6 +453,7 @@ export class Engine {
     if (!this.grounded) { this.airVy = Math.min(this.airVy, v.y); }
     if (this.grounded && !was) {
       const impact = -this.airVy;
+      this.landT = 0; this.landVy = Math.max(0, impact);
       if (impact > 9) {
         const dmg = (impact - 9) * 7 * (G.hasPerk('survivor') ? 0.5 : 1) * (1 - G.character.special.END * 0.03);
         this.damagePlayer(dmg, 'fall');
@@ -470,6 +477,7 @@ export class Engine {
     const tactBlock = this.tact.on && (this.tact.phase !== 'player' || this.tact.ap <= 0);
     if (tactBlock) { ix = 0; iz = 0; }
     this.moveIntent = ix !== 0 || iz !== 0;
+    this.strafeT = smoothTo(this.strafeT, ix, 8, h);
     const len = Math.hypot(ix, iz);
     if (len > 1) { ix /= len; iz /= len; }
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
@@ -498,7 +506,7 @@ export class Engine {
     if (this.tact.on && this.tact.phase === 'player' && this.grounded) this.tact.ap = Math.max(0, this.tact.ap - hs * h * 0.5);
     if (this.sprinting) this.stamina = Math.max(0, this.stamina - 15 * h); else this.stamina = Math.min(100, this.stamina + (12 + G.character.special.END) * h * (hs < 0.5 ? 1.4 : 1));
     if (this.grounded && hs > 1) {
-      this.stepDist += hs * h;
+      this.stepDist += hs * h; this.bobDist += hs * h;
       if (this.stepDist > (this.sprinting ? 2.2 : 1.7)) {
         this.stepDist = 0;
         this.audio.step(hs, this.crouched, this.surface());
@@ -608,7 +616,8 @@ export class Engine {
     }
     this.audio.shot(undefined, w.snd, !!w.energy);
     this.kick += w.recoil * 0.9 * (this.aim ? 0.6 : 1); this.vmKick = 1; this.bloom += 1.2 * w.recoil;
-    this.pitch += w.recoil * 0.0055 * (1 + (Math.random() - 0.5)); this.yaw += (Math.random() - 0.5) * 0.004 * w.recoil;
+    addRecoil(this.recoil, w.recoil, this.aim);
+    this.sinceShot = 0;
     this.fx.emit(o.clone().addScaledVector(dir0, 0.9), w.energy ? (w.color ?? 0x66ffcc) : 0xffc060, 6, 3, 0.12, 0, dir0);
     this.combat.light.position.copy(o).addScaledVector(dir0, 1.2); this.combat.light.intensity = Math.max(this.combat.light.intensity, 6); this.combat.light.color.set(w.energy ? 0x66ffcc : 0xffa050);
     if ((G.mags[id] ?? 1) - 0 <= 0 && G.count(w.ammo) > 0) setTimeout(() => this.reload(), 150);
@@ -652,6 +661,7 @@ export class Engine {
   reload() {
     const G = useGame.getState(); const { id, w } = this.weapon();
     if (!id || w.kind !== 'gun' || this.reloadT > 0) return;
+    clearRecoil(this.recoil);
     const cur = G.mags[id] ?? 0;
     if (cur >= w.mag) return;
     if (G.count(w.ammo) < 1) { G.notify('Нет патронов', 'bad'); return; }
@@ -878,6 +888,19 @@ export class Engine {
    * обычное попадание почти не заметно, попадание в голову и убийство — заметно.
    * В тактическом режиме хитстоп выключен: он ломает пошаговый ритм.
    */
+  /** Системная настройка «уменьшить движение»: уважаем её без дополнительных вопросов. */
+  reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Множитель покачивания: настройка игрока × системное ограничение. */
+  bobScale(): number {
+    const v = useGame.getState().settings.bob;
+    return this.reducedMotion ? Math.min(0.25, v) : Math.max(0, v ?? 1);
+  }
+  /** Множитель тряски: 0 полностью выключает, reduced-motion режет вдвое. */
+  shakeScale(): number {
+    const v = useGame.getState().settings.shake;
+    return this.reducedMotion ? Math.min(0.4, v) : Math.max(0, v ?? 1);
+  }
+
   /** Материал пола кэшируется по клетке 2 м: surfaceAt дешевле считать не каждый шаг. */
   surfaceCacheKey = ''; surfaceCacheVal: Surface = 'dirt';
   surface(): Surface {
@@ -925,6 +948,7 @@ export class Engine {
     const key = id ?? 'unarmed';
     if (!force && key === this.vmId) return;
     this.vmId = key;
+    clearRecoil(this.recoil);
     while (this.vm.children.length) this.vm.remove(this.vm.children[0]);
     const dark = mats.black, acc = mats.amber, metal = mats.metal;
     const add = (m: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); this.vm.add(b); return b; };
@@ -950,26 +974,41 @@ export class Engine {
     // игрок -> камера
     const px = this.prevP.x + (this.curP.x - this.prevP.x) * a, py = this.prevP.y + (this.curP.y - this.prevP.y) * a, pz = this.prevP.z + (this.curP.z - this.prevP.z) * a;
     const feet = py - (this.halfH + 0.35);
+    // --- высота глаз: сглаживание по времени, а не по кадрам ---
     const target = this.crouched ? 1.08 : 1.58;
-    this.eyeH += (target - this.eyeH) * Math.min(1, real * 12);
-    this.bob += this.grounded ? this.speedNow * real * (this.sprinting ? 1.6 : 1.3) : 0;
-    const bobY = this.grounded && this.speedNow > 0.5 ? Math.sin(this.bob * 2.4) * 0.035 * Math.min(1, this.speedNow / 4) : 0;
-    const bobX = this.grounded && this.speedNow > 0.5 ? Math.cos(this.bob * 1.2) * 0.02 * Math.min(1, this.speedNow / 4) : 0;
+    this.eyeH = smoothTo(this.eyeH, target, 12, real);
+    // --- покачивание: фаза от пройденного пути, шаг совпадает со звуком ---
+    const bobAmp = (this.grounded ? Math.min(1, this.speedNow / 4) : 0) * this.bobScale();
+    const bob = bobOffset(this.bobDist, this.sprinting ? 2.2 : 1.7, bobAmp);
+    // --- приземление: короткий провал камеры, сила зависит от скорости падения ---
+    this.landT += real;
+    const landDipV = landDip(this.landVy, this.landT);
+    // --- поворот: крен от угловой скорости, как в HL2 ---
+    const yawRate = real > 0 ? (this.yaw - this.prevYaw) / real : 0;
+    this.prevYaw = this.yaw;
+    this.yawVel = smoothTo(this.yawVel, yawRate, 18, real);
+    this.roll = smoothTo(this.roll, leanRoll(this.yawVel, this.strafeT, this.grounded), 10, real);
     const cam = this.camera;
-    cam.position.set(px + bobX, feet + this.eyeH + bobY, pz);
-    if (this.combat.shake > 0 || this.hurtT > 0) { const s = this.combat.shake * 0.12 + this.hurtT * 0.02; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; }
+    cam.position.set(px + bob.x, feet + this.eyeH + bob.y + landDipV, pz);
+    if (this.combat.shake > 0 || this.hurtT > 0) { const s = (this.combat.shake * 0.12 + this.hurtT * 0.02) * this.shakeScale(); cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; }
     this.hurtT = Math.max(0, this.hurtT - real * 2);
+    // --- отдача: возврат и «дыхание» прицела ---
+    this.sinceShot += real;
+    stepRecoil(this.recoil, real, this.sinceShot);
+    const breath = breathSway(this.playTime, 1 - this.stamina / 100, this.aimT);
     const hud = useHud.getState();
     if (hud.hurt > 0) useHud.setState({ hurt: Math.max(0, hud.hurt - real * 1.5) });
     cam.rotation.order = 'YXZ';
-    cam.rotation.y = this.yaw; cam.rotation.x = this.pitch + this.kick * 0.01; cam.rotation.z = -bobX * 0.5 + this.shakeV.x * this.hurtT;
+    const aimPitch = this.pitch + this.kick * 0.01 + this.recoil.pitch + breath.pitch;
+    const aimYaw = this.yaw + this.recoil.yaw + breath.yaw;
+    cam.rotation.y = aimYaw; cam.rotation.x = aimPitch; cam.rotation.z = bob.roll + this.roll + this.shakeV.x * this.hurtT;
     this.eye.copy(cam.position);
     this.fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     // viewmodel
     const sway = this.speedNow * 0.002;
     const dip = this.reloadT > 0 ? 0.25 : 0;
-    this.vm.position.set(0.2 - this.aimT * 0.2 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06);
-    this.vm.rotation.set(this.vmKick * 0.08 + (this.reloadT > 0 ? 0.6 : 0), 0, 0);
+    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.6 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06);
+    this.vm.rotation.set(this.vmKick * 0.08 + (this.reloadT > 0 ? 0.6 : 0), 0, -this.roll * 1.6 - bob.roll * 0.5);
     // interpolate dynamics
     for (const p of ctx.props.values() as Iterable<Prop>) p.render(a);
     for (const ac of ctx.actors as Set<Actor>) ac.render(a);
