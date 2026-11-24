@@ -68,7 +68,7 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
 const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9) => applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str);
 
 export const mats = {
-  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.11, 1.25),
+  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.055, 0.75),
   concrete: std(0x8a8c88, 0.95, 0.02, 0.25, 1.2),
   concreteDark: std(0x4d504f, 0.92, 0.04, 0.25, 1.2),
   metal: std(0x3c4146, 0.5, 0.75, 0.4),
