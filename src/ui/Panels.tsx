@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useGame, useHud, BIND_LABELS, DEFAULT_BINDINGS, type Panel as PanelId } from '@/game/store';
 import { ITEMS, PERKS, SKILLS, SPECIAL_INFO, SPECIAL_KEYS, FACTIONS, repTitle, xpForLevel, type ItemCat, type FactionKey } from '@/game/data';
 import { QUESTS, CODEX } from '@/game/content';
+import { skillCap } from '@/game/skills';
 import { karmaColor, karmaHint, karmaName } from '@/game/karma';
 import { areasNear, heightAt } from '@/game/terrain';
 import { engine } from '@/game/engine';
@@ -88,16 +89,19 @@ const Stat = ({ l, v }: { l: string; v: string }) => <div className="border bord
 
 function SkillsTab() {
   const g = useGame();
+  const cap = skillCap(g.character.perks);
   return (
     <div>
-      <div className="mb-3 flex items-center gap-3 text-sm"><Tag>Очки навыков: {g.character.skillPoints}</Tag><span className="text-[11px] text-[#7d8a82]">1 очко = +2 к навыку. ★ — фаворит (+20).</span></div>
+      <div className="mb-3 flex items-center gap-3 text-sm"><Tag>Очки навыков: {g.character.skillPoints}</Tag><span className="text-[11px] text-[#7d8a82]">Ранг даёт +2. Цена растёт (1→2→3…). Потолок {cap}{cap === 80 ? ' без перка «Мастер своего дела»' : ''}. ★ — фаворит (+20).</span></div>
       <div className="grid gap-2 md:grid-cols-2">
         {SKILLS.map((s) => {
           const v = g.skill(s.key);
+          const cost = g.skillCost(s.key);
+          const capped = v >= cap;
           return (
             <div key={s.key} className="flex items-center gap-3 border border-[#1d2420] bg-[#101412] p-2">
               <div className="flex-1"><div className="flex justify-between text-sm"><span>{g.character.tags.includes(s.key) && <span className="text-[#e3a23c]">★ </span>}{s.name}</span><span className="text-[#e8dcc4]">{v}</span></div><Bar value={Math.min(100, v)} color="#5fd9a0" h={4} /><div className="mt-1 text-[10px] text-[#7d8a82]">{s.desc}</div></div>
-              <Btn disabled={g.character.skillPoints < 1 || v >= 100} onClick={() => g.spendSkill(s.key)} className="px-2">+</Btn>
+              <Btn disabled={capped || g.character.skillPoints < cost} onClick={() => g.spendSkill(s.key)} className="px-2" title={capped ? (cap === 80 ? 'Предел 80 — нужен перк «Мастер своего дела»' : 'Навык максимален') : `Стоимость: ${cost} очко(а)`}>{capped ? (cap === 80 ? '80' : 'MAX') : `+${cost}`}</Btn>
             </div>
           );
         })}

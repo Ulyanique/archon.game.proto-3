@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
 import { repairCost } from './durability';
+import { skillCostFor, skillCap } from './skills';
 import { bus } from './bus';
 
 export interface Character {
@@ -103,6 +104,8 @@ interface Game extends Snapshot {
   setHotbar: (i: number, id: string | null) => void;
   updateSettings: (s: Partial<Settings>) => void;
   setMag: (id: string, n: number) => void;
+  /** Сколько очков навыков стоит следующая ступень навыка. */
+  skillCost: (k: SkillKey) => number;
   /** Снять прочность с оружия (кламп 0..100), отсутствует = новое. */
   wearWeapon: (id: string, amount: number) => void;
   /** Полный ремонт на верстаке за металлолом. Возвращает успех. */
@@ -243,8 +246,12 @@ export const useGame = create<Game>((set, get) => ({
   },
   spendSkill: (k) => {
     const s = get(); const c = { ...s.character, invested: { ...s.character.invested } };
-    if (c.skillPoints < 1 || s.skill(k) >= 100) return;
-    c.skillPoints--; c.invested[k] = (c.invested[k] || 0) + 1;
+    const cur = c.invested[k] || 0;
+    const cost = skillCostFor(cur);
+    const cap = skillCap(c.perks);
+    if (s.skill(k) >= cap) { s.notify(c.perks.includes('master') ? 'Навык на максимуме' : 'Предел 80 — нужен перк «Мастер своего дела»', 'bad'); return; }
+    if (c.skillPoints < cost) { s.notify(`Не хватает очков навыков (нужно ${cost})`, 'bad'); return; }
+    c.skillPoints -= cost; c.invested[k] = cur + 1;
     set({ character: c });
   },
   takePerk: (id) => {
@@ -317,6 +324,7 @@ export const useGame = create<Game>((set, get) => ({
     try { localStorage.setItem('archon.settings', JSON.stringify(get().settings)); } catch { /* ignore */ }
   },
   setMag: (id, n) => set((s) => ({ mags: { ...s.mags, [id]: n } })),
+  skillCost: (k) => skillCostFor(get().character.invested[k] || 0),
   wearWeapon: (id, amount) => set((s) => ({ durability: { ...s.durability, [id]: Math.max(0, Math.min(100, (s.durability[id] ?? 100) - amount)) } })),
   repairWeapon: (id) => {
     const s = get();
