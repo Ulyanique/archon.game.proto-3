@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useGame, useHud, BIND_LABELS, DEFAULT_BINDINGS, type Panel as PanelId } from '@/game/store';
 import { ITEMS, PERKS, SKILLS, SPECIAL_INFO, SPECIAL_KEYS, FACTIONS, repTitle, xpForLevel, type ItemCat, type FactionKey } from '@/game/data';
 import { QUESTS, CODEX } from '@/game/content';
+import { karmaColor, karmaHint, karmaName } from '@/game/karma';
 import { areasNear, heightAt } from '@/game/terrain';
 import { engine } from '@/game/engine';
 import { Btn, Panel, Bar, Tag } from './kit';
@@ -72,7 +73,7 @@ function CharacterTab() {
             <Stat l="Здоровье" v={`${Math.round(g.hp)} / ${hp}`} /><Stat l="Грузоподъёмность" v={`${w.toFixed(1)} / ${carry} кг`} />
             <Stat l="Очки действий" v={String(8 + Math.floor(c.special.AGI / 2) + (g.hasPerk('fast_reflex') ? 2 : 0))} /><Stat l="Шанс крита" v={`${(3 + c.special.LCK * 1.2).toFixed(1)}%`} />
             <Stat l="Бросок / хват" v={`до ${25 + c.special.STR * 8} кг`} /><Stat l="Скорость" v={`${(3.8 * (1 + (c.special.AGI - 5) * 0.025)).toFixed(1)} м/с`} />
-            <Stat l="Броня" v={g.equipped.armor ? `${Math.round((ITEMS[g.equipped.armor].armor ?? 0) * 100)}%` : '0%'} /><Stat l="Карма" v={String(g.karma)} />
+            <Stat l="Броня" v={g.equipped.armor ? `${Math.round((ITEMS[g.equipped.armor].armor ?? 0) * 100)}%` : '0%'} /><Stat l="Карма" v={g.karma >= 0 ? `+${g.karma}` : String(g.karma)} />
             <Stat l="Голод / жажда" v={`${Math.round(g.hunger)}% / ${Math.round(g.thirst)}%`} /><Stat l="Кредиты" v={String(g.credits)} />
           </div>
         </Panel>
@@ -311,7 +312,8 @@ function FactionsTab() {
         </Panel>
       ))}
       <Panel title="Репутация и карма" className="md:col-span-2">
-        <p className="text-sm text-[#b8c4bc]">Карма: <span className="text-[#e8dcc4]">{g.karma}</span>. Репутация контекстна: для одних вы герой, для других — преступник. Каждое решение запоминается.</p>
+        <p className="text-sm text-[#b8c4bc]">Карма: <span style={{ color: karmaColor(g.karma) }}>{g.karma >= 0 ? `+${g.karma}` : g.karma} · {karmaName(g.karma)}</span>. Репутация контекстна: для одних вы герой, для других — преступник. Каждое решение запоминается — и помнят все.</p>
+        <p className="mt-1 text-[11px] text-[#7d8a82]">{karmaHint(g.karma)}</p>
       </Panel>
     </div>
   );
