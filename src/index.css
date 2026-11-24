@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0a0c0b;
+  --panel: #101412;
+  --panel2: #151a17;
+  --line: #2a3630;
+  --amber: #e3a23c;
+  --green: #5fd9a0;
+  --red: #d8452f;
+  --text: #cdd6d0;
+  --dim: #7d8a82;
+}
+
+html, body, #root { height: 100%; margin: 0; background: #000; overflow: hidden; }
+body { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace; color: var(--text); -webkit-font-smoothing: antialiased; }
+* { scrollbar-width: thin; scrollbar-color: #2a3630 transparent; }
+button { cursor: pointer; font-family: inherit; }
+button:disabled { cursor: not-allowed; }
+input, select { font-family: inherit; }
+input[type="range"] { accent-color: var(--amber); }
+
+.scan::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0px, rgba(0, 0, 0, 0.22) 1px, transparent 1px, transparent 3px);
+  mix-blend-mode: multiply;
+}
+.term-glow { text-shadow: 0 0 6px rgba(95, 217, 160, 0.55); }
+.vignette { background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%); }
+.tact-tint { background: radial-gradient(ellipse at center, rgba(40, 90, 140, 0.0) 45%, rgba(30, 80, 150, 0.35) 100%); }
+.hurt-vig { background: radial-gradient(ellipse at center, transparent 35%, rgba(200, 20, 10, 0.75) 100%); }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.note-in { animation: fadeUp 0.25s ease-out; }
+@keyframes pulse2 { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.pulse2 { animation: pulse2 1.1s infinite; }
+@keyframes drift { from { transform: translateX(0); } to { transform: translateX(-60px); } }
+
+@keyframes grow { from { width: 0; } to { width: 100%; } }

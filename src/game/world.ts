@@ -1,0 +1,440 @@
+import * as THREE from 'three';
+import { RAPIER } from './physics';
+import { ctx } from './ctx';
+import { CHUNK, SEG, chunkSpec, chunkHeightGrid, heightAt, areasNear, landmarkAt, LCELL, type ChunkSpec, type BuildingSpec, type Side, type ExtraSpec, type Area } from './terrain';
+import { mats, geo, box, buildLandmark } from './gfx';
+import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
+import { Actor } from './actor';
+import { useGame } from './store';
+import { RADIO_LINES } from './content';
+import { noise2, fbm, smoothstep, hash2 } from './noise';
+
+export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Mesh; kind: 'post' | 'ceil'; chunk: string }
+interface SBox { x: number; y: number; z: number; sx: number; sy: number; sz: number; mat: THREE.Material }
+
+const WALL_MAT: Record<string, THREE.Material> = {
+  hall: mats.concrete, shop: mats.rust, workshop: mats.concreteDark, house: mats.panel, clinic: mats.green, storage: mats.metal, bunker: mats.concreteDark, ruin: mats.concrete, vault: mats.concrete,
+};
+
+function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
+  const t = 0.4, out: SBox[] = [];
+  const wm = WALL_MAT[b.kind] ?? mats.concrete;
+  for (const side of ['px', 'nx', 'pz', 'nz'] as Side[]) {
+    const alongX = side === 'pz' || side === 'nz';
+    const L = alongX ? b.w : b.d;
+    const gaps = b.gaps.filter((g) => g.side === side).sort((a, c) => a.off - c.off);
+    let cur = -L / 2;
+    const push = (a0: number, a1: number, y0: number, y1: number) => {
+      if (a1 - a0 < 0.02 || y1 - y0 < 0.02) return;
+      const mid = (a0 + a1) / 2, len = a1 - a0, cy = (y0 + y1) / 2;
+      if (alongX) out.push({ x: b.x + mid, y: y + cy, z: b.z + (side === 'pz' ? b.d / 2 - t / 2 : -b.d / 2 + t / 2), sx: len, sy: y1 - y0, sz: t, mat: wm });
+      else out.push({ x: b.x + (side === 'px' ? b.w / 2 - t / 2 : -b.w / 2 + t / 2), y: y + cy, z: b.z + mid, sx: t, sy: y1 - y0, sz: len, mat: wm });
+    };
+    for (const g of gaps) { const a0 = g.off - g.w / 2, a1 = g.off + g.w / 2; push(cur, a0, 0, b.h); push(a0, a1, g.h, b.h); cur = a1; }
+    push(cur, L / 2, 0, b.h);
+  }
+  if (b.kind !== 'ruin') out.push({ x: b.x, y: y + b.h + 0.15, z: b.z, sx: b.w + 0.3, sy: 0.3, sz: b.d + 0.3, mat: mats.concreteDark });
+  return out;
+}
+
+const PALETTE = { dust: new THREE.Color(0x6e6c5e), dark: new THREE.Color(0x3b403c), moss: new THREE.Color(0x4a5a40), rust: new THREE.Color(0x70503a), plate: new THREE.Color(0x82847e) };
+const _c = new THREE.Color();
+
+export class Chunk {
+  key: string; spec: ChunkSpec; group = new THREE.Group();
+  boxes: SBox[] = []; terrainVerts!: Float32Array; terrainIdx!: Uint32Array;
+  phys: { body: RAPIER.RigidBody } | null = null;
+  props: Prop[] = []; actors: Actor[] = []; doors: Door[] = []; inter: Interactable[] = []; ents: THREE.Object3D[] = []; lamps: Lamp[] = [];
+  areas: Area[];
+  constructor(public cx: number, public cz: number) {
+    this.key = cx + ',' + cz;
+    this.spec = chunkSpec(cx, cz);
+    this.areas = areasNear(cx * CHUNK + 32, cz * CHUNK + 32, 1);
+    this.group.position.set(cx * CHUNK, 0, cz * CHUNK);
+    this.buildTerrain();
+    this.buildDecor();
+    this.buildBuildings();
+    ctx.scene.add(this.group);
+  }
+
+  buildTerrain() {
+    const n = SEG + 3, step = CHUNK / SEG, m = SEG + 1;
+    const H = chunkHeightGrid(this.cx, this.cz);
+    const pos = new Float32Array(m * m * 3), nor = new Float32Array(m * m * 3), col = new Float32Array(m * m * 3);
+    const nearAreas = this.areas.filter((a) => Math.hypot(a.x - (this.cx * CHUNK + 32), a.z - (this.cz * CHUNK + 32)) < a.fade + 60);
+    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+      const gi = (j + 1) * n + (i + 1), vi = j * m + i;
+      const h = H[gi];
+      pos[vi * 3] = i * step; pos[vi * 3 + 1] = h; pos[vi * 3 + 2] = j * step;
+      const nx = (H[gi - 1] - H[gi + 1]) / (2 * step), nz = (H[gi - n] - H[gi + n]) / (2 * step);
+      const l = Math.hypot(nx, 1, nz);
+      nor[vi * 3] = nx / l; nor[vi * 3 + 1] = 1 / l; nor[vi * 3 + 2] = nz / l;
+      const wx = this.cx * CHUNK + i * step, wz = this.cz * CHUNK + j * step;
+      const slope = 1 - 1 / l;
+      const nv = noise2(wx * 0.02, wz * 0.02) * 0.5 + 0.5;
+      _c.copy(PALETTE.dust).lerp(PALETTE.moss, smoothstep(0.35, 0.75, nv) * 0.8 * (1 - smoothstep(10, 40, h)));
+      _c.lerp(PALETTE.dark, smoothstep(0.1, 0.4, slope));
+      _c.lerp(PALETTE.rust, smoothstep(0.55, 0.8, fbm(wx * 0.011 + 3, wz * 0.011, 2) * 0.5 + 0.5) * 0.35);
+      for (const a of nearAreas) {
+        const d = Math.hypot(wx - a.x, wz - a.z);
+        const w = 1 - smoothstep(a.flat * 0.85, a.flat * 1.15, d);
+        if (w > 0) _c.lerp(PALETTE.plate, w * 0.55);
+      }
+      const v = 0.85 + hash2(Math.round(wx), Math.round(wz), 4) * 0.2;
+      col[vi * 3] = _c.r * v; col[vi * 3 + 1] = _c.g * v; col[vi * 3 + 2] = _c.b * v;
+    }
+    const idx = new Uint32Array(SEG * SEG * 6);
+    let k = 0;
+    for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) {
+      const a = j * m + i, b = (j + 1) * m + i, c = j * m + i + 1, d = (j + 1) * m + i + 1;
+      idx[k++] = a; idx[k++] = b; idx[k++] = c; idx[k++] = c; idx[k++] = b; idx[k++] = d;
+    }
+    this.terrainVerts = pos; this.terrainIdx = idx;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, mats.terrain);
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+  }
+
+  buildDecor() {
+    const by: Record<string, typeof this.spec.decor> = {};
+    for (const d of this.spec.decor) (by[d.t] ||= []).push(d);
+    const mk = (t: string, geom: THREE.BufferGeometry, mat: THREE.Material, shadow = true) => {
+      const arr = by[t]; if (!arr?.length) return;
+      const im = new THREE.InstancedMesh(geom, mat, arr.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      arr.forEach((d, i) => {
+        e.set(t === 'rock' ? 0.2 * Math.sin(d.x) : 0, d.ry, t === 'rock' ? 0.2 * Math.cos(d.z) : 0);
+        q.setFromEuler(e);
+        const py = t === 'pylon' ? d.y + d.sy / 2 : t === 'slab' ? d.y + d.sy / 2 - 0.2 : d.y;
+        m4.compose(new THREE.Vector3(d.x - this.cx * CHUNK, py, d.z - this.cz * CHUNK), q, new THREE.Vector3(d.sx, d.sy, d.sz));
+        im.setMatrixAt(i, m4);
+        if (t === 'rock') im.setColorAt(i, _c.setHSL(0.08, 0.06, 0.2 + hash2(Math.round(d.x), Math.round(d.z), 1) * 0.12));
+      });
+      im.castShadow = shadow; im.receiveShadow = true; im.frustumCulled = true;
+      this.group.add(im);
+    };
+    mk('rock', geo.ico, mats.concreteDark); mk('pylon', geo.box, mats.metal); mk('slab', geo.box, mats.concrete); mk('pipe', geo.box, mats.rust); mk('pod', geo.sph, mats.bio, false);
+  }
+
+  areaOf(b: BuildingSpec): Area | undefined { return this.areas.find((a) => a.buildings.includes(b)); }
+
+  buildBuildings() {
+    for (const b of this.spec.buildings) {
+      const y = heightAt(b.x, b.z);
+      const boxes = buildingBoxes(b, y);
+      for (const s of boxes) {
+        const m = box(s.mat, s.sx, s.sy, s.sz, s.x - this.cx * CHUNK, s.y, s.z - this.cz * CHUNK);
+        this.group.add(m);
+      }
+      this.boxes.push(...boxes);
+      const floor = box(mats.concreteDark, b.w - 0.2, 0.04, b.d - 0.2, b.x - this.cx * CHUNK, y + 0.03, b.z - this.cz * CHUNK);
+      floor.castShadow = false; this.group.add(floor);
+      // потолочная лампа
+      if (b.kind !== 'ruin') {
+        const area = this.areaOf(b);
+        const bulb = box(mats.lampOff, 1.2, 0.08, 0.5, b.x - this.cx * CHUNK, y + b.h - 0.12, b.z - this.cz * CHUNK);
+        bulb.castShadow = false; this.group.add(bulb);
+        this.lamps.push({ area: area?.id ?? '', pos: new THREE.Vector3(b.x, y + b.h - 0.6, b.z), bulb, kind: 'ceil', chunk: this.key });
+      }
+    }
+    for (const l of this.spec.lamps) {
+      const y = heightAt(l.x, l.z);
+      const g = new THREE.Group(); g.position.set(l.x - this.cx * CHUNK, y, l.z - this.cz * CHUNK);
+      g.add(box(mats.metal, 0.12, 4.6, 0.12, 0, 2.3, 0)); g.add(box(mats.metal, 0.9, 0.1, 0.1, 0.4, 4.55, 0));
+      const bulb = box(mats.lampOff, 0.4, 0.12, 0.4, 0.8, 4.45, 0); bulb.castShadow = false; g.add(bulb);
+      this.group.add(g);
+      const a = this.areas.find((ar) => ar.lamps.includes(l));
+      this.lamps.push({ area: a?.id ?? '', pos: new THREE.Vector3(l.x + 0.8, y + 4.2, l.z), bulb, kind: 'post', chunk: this.key });
+    }
+    ctx.lamps.push(...this.lamps);
+  }
+
+  // ---------- ФИЗИЧЕСКАЯ СТАДИЯ ----------
+  enablePhysics() {
+    if (this.phys) return;
+    const P = ctx.physics, W = P.world, ox = this.cx * CHUNK, oz = this.cz * CHUNK;
+    const body = W.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(ox, 0, oz));
+    this.phys = { body };
+    P.reg(W.createCollider(RAPIER.ColliderDesc.trimesh(this.terrainVerts, this.terrainIdx).setFriction(0.9), body), { type: 'terrain' });
+    const st = { type: 'static' } as const;
+    for (const s of this.boxes) P.reg(W.createCollider(RAPIER.ColliderDesc.cuboid(s.sx / 2, s.sy / 2, s.sz / 2).setTranslation(s.x - ox, s.y, s.z - oz).setFriction(0.8), body), st);
+    for (const d of this.spec.decor) {
+      if (!d.solid) continue;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), d.ry);
+      let cd: RAPIER.ColliderDesc;
+      if (d.t === 'rock') cd = RAPIER.ColliderDesc.ball(Math.min(d.sx, d.sz) * 0.85).setTranslation(d.x - ox, d.y + d.sy * 0.2, d.z - oz);
+      else if (d.t === 'pylon') cd = RAPIER.ColliderDesc.cuboid(d.sx / 2, d.sy / 2, d.sz / 2).setTranslation(d.x - ox, d.y + d.sy / 2, d.z - oz).setRotation(q);
+      else if (d.t === 'slab') cd = RAPIER.ColliderDesc.cuboid(d.sx / 2, d.sy / 2, d.sz / 2).setTranslation(d.x - ox, d.y + d.sy / 2 - 0.2, d.z - oz).setRotation(q);
+      else cd = RAPIER.ColliderDesc.cuboid(d.sx / 2, d.sy / 2, d.sz / 2).setTranslation(d.x - ox, d.y, d.z - oz).setRotation(q);
+      P.reg(W.createCollider(cd.setFriction(0.8), body), st);
+    }
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      const l = landmarkAt(Math.floor(ox / LCELL) + di, Math.floor(oz / LCELL) + dj);
+      if (l && l.x >= ox && l.x < ox + CHUNK && l.z >= oz && l.z < oz + CHUNK) P.reg(W.createCollider(RAPIER.ColliderDesc.cylinder(30, l.r * 1.7).setTranslation(l.x - ox, heightAt(l.x, l.z) + 28, l.z - oz), body), st);
+    }
+    this.spawnEntities(body);
+  }
+
+  addInter(i: Omit<Interactable, 'chunk'>) { const it = { ...i, chunk: this.key } as Interactable; this.inter.push(it); ctx.interactables.add(it); return it; }
+  addEnt(o: THREE.Object3D) { ctx.scene.add(o); this.ents.push(o); }
+  staticBox(body: RAPIER.RigidBody, x: number, y: number, z: number, hx: number, hy: number, hz: number, ry = 0) {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry);
+    ctx.physics.reg(ctx.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x - this.cx * CHUNK, y, z - this.cz * CHUNK).setRotation(q).setFriction(0.8), body), { type: 'static' });
+  }
+
+  spawnEntities(body: RAPIER.RigidBody) {
+    const sp = this.spec, G = useGame.getState;
+    // двери
+    for (const b of sp.buildings) {
+      const y = heightAt(b.x, b.z);
+      for (const gap of b.gaps) {
+        if (gap.kind === 'open') continue;
+        const d = new Door(gap, b, y, this.key);
+        this.doors.push(d); ctx.doors.set(d.id, d);
+        if (gap.kind === 'door') this.addInter({
+          id: d.id, kind: 'door', pos: () => d.mesh.position.clone().setY(d.base.y), radius: 2.2,
+          label: () => (d.broken ? '' : d.locked ? 'Шлюз (закрыт) — осмотреть замок' : d.isOpen() ? 'Закрыть шлюз' : 'Открыть шлюз'),
+          hidden: () => d.broken, use: () => ctx.engine.useDoor(d),
+        });
+        if (gap.kind === 'hidden') this.addInter({
+          id: d.id, kind: 'hidden', pos: () => d.base.clone(), radius: 1.6,
+          label: () => 'Нажать на подозрительную панель', hidden: () => d.broken || !(G().special('PER') >= 7 || G().hasPerk('observer') || G().flag('foundSecret')),
+          use: () => { d.toggle(true); G().setFlag('foundSecret', true); if (!G().quests.echo) G().startQuest('echo', 'Вы нашли скрытую дверь в бетонной стене. Внутри — архив.'); G().giveXp(60, 'найден секрет'); },
+        });
+      }
+    }
+    // пропы
+    for (const p of sp.props) {
+      const st = ctx.ws.props[p.id];
+      if (st?.removed) continue;
+      const def = PROP_DEFS[p.kind];
+      const hh = def.shape === 'cyl' ? def.size[1] / 2 : def.size[1] / 2;
+      const x = st?.x ?? p.x, z = st?.z ?? p.z;
+      const ground = heightAt(x, z);
+      const y = st ? Math.max(st.y, ground + hh + 0.05) : ground + (p.y ?? 0) + hh + 0.03;
+      const pr = new Prop(p.id, p.kind, x, y, z, p.ry, this.key);
+      this.props.push(pr); ctx.props.set(p.id, pr);
+    }
+    // NPC и враги
+    for (const n of sp.npcs) {
+      if (n.id === 'npc_mira' && useGame.getState().companion.recruited) continue;
+      const a = new Actor({ id: n.id, type: 'npc', x: n.x, z: n.z, spec: n });
+      this.addActor(a);
+      this.addInter({
+        id: n.id, kind: 'npc', pos: () => a.chestPos(), radius: 1.4, hidden: () => a.dead,
+        label: () => `Поговорить: ${a.name}${a.role ? ' (' + a.role + ')' : ''}${(ctx.hour >= 22 || ctx.hour < 6) && a.role !== 'Охрана' && !a.spec?.look.robot ? ' — сонный' : ''}`,
+        use: () => ctx.engine.talkTo(a),
+      });
+    }
+    for (const e of sp.enemies) {
+      const a = new Actor({ id: e.id, type: e.type, x: e.x, z: e.z, patrol: e.patrol });
+      if (e.type === 'turret' && ctx.ws.misc.turretsOff) a.disabled = true;
+      if (a.st.machine && ctx.machinesDisabled) a.disabled = true;
+      this.addActor(a);
+    }
+    // терминалы
+    for (const t of sp.terminals) {
+      const y = heightAt(t.x, t.z);
+      const g = new THREE.Group(); g.position.set(t.x, y, t.z); g.rotation.y = t.ry;
+      g.add(box(mats.black, 0.7, 1.05, 0.5, 0, 0.52, 0));
+      const scr = box(mats.screen, 0.56, 0.34, 0.04, 0, 1.2, 0.2); scr.rotation.x = -0.35; scr.castShadow = false; g.add(scr);
+      this.addEnt(g);
+      this.staticBox(body, t.x, y + 0.55, t.z, 0.35, 0.55, 0.25, t.ry);
+      this.addInter({ id: t.id, kind: 'terminal', pos: () => new THREE.Vector3(t.x, y + 1.1, t.z), radius: 1.1, label: () => 'Терминал', use: () => ctx.engine.openTerminal(t.id, t.content) });
+    }
+    // контейнеры
+    for (const c of sp.containers) {
+      const y = heightAt(c.x, c.z);
+      if (!ctx.ws.containers[c.id]) ctx.ws.containers[c.id] = { items: c.loot.map((x) => ({ ...x })), unlocked: c.lock === 0 };
+      const st = ctx.ws.containers[c.id];
+      const g = new THREE.Group(); g.position.set(c.x, y, c.z); g.rotation.y = c.ry;
+      let h = 0.5;
+      if (c.corpse) { g.add(box(mats.concreteDark, 1.7, 0.22, 0.5, 0, 0.12, 0)); g.add(box(mats.skin, 0.24, 0.22, 0.24, 0.95, 0.14, 0)); h = 0.3; this.staticBox(body, c.x, y + 0.15, c.z, 0.85, 0.15, 0.25, c.ry); }
+      else if (/Шкаф|Сейф|Контейнер|Служебн/.test(c.name)) { g.add(box(mats.metal, 0.9, 1.9, 0.55, 0, 0.95, 0)); g.add(box(mats.amber, 0.6, 0.06, 0.02, 0, 1.4, 0.28)); h = 1.0; this.staticBox(body, c.x, y + 0.95, c.z, 0.45, 0.95, 0.28, c.ry); }
+      else { g.add(box(mats.wood, 1.1, 0.7, 0.75, 0, 0.35, 0)); g.add(box(mats.metal, 1.14, 0.1, 0.8, 0, 0.7, 0)); h = 0.5; this.staticBox(body, c.x, y + 0.35, c.z, 0.55, 0.35, 0.38, c.ry); }
+      this.addEnt(g);
+      this.addInter({
+        id: c.id, kind: 'container', pos: () => new THREE.Vector3(c.x, y + h, c.z), radius: 1.2,
+        label: () => (st.items.length === 0 ? `${c.name} (пусто)` : !st.unlocked ? `${c.name} — заперто [Взлом замков ${c.lock}]` : `Обыскать: ${c.name}`),
+        use: () => ctx.engine.openContainer(c.id, c.name, c.lock),
+      });
+    }
+    // прочее
+    for (const e of sp.extras) this.spawnExtra(e, body);
+  }
+
+  addActor(a: Actor) {
+    a.chunk = this.key;
+    this.actors.push(a); ctx.actors.add(a);
+    if (ctx.ws.dead[a.id]) { a.die(undefined, 'load'); }
+  }
+
+  spawnExtra(e: ExtraSpec, body: RAPIER.RigidBody) {
+    const y = heightAt(e.x, e.z), G = useGame.getState;
+    const g = new THREE.Group(); g.position.set(e.x, y, e.z); g.rotation.y = e.ry;
+    const pos = (h: number) => new THREE.Vector3(e.x, y + h, e.z);
+    const add = () => this.addEnt(g);
+    switch (e.kind) {
+      case 'generator': {
+        g.add(box(mats.metal, 3, 1.8, 1.8, 0, 0.9, 0)); g.add(box(mats.amber, 3.05, 0.2, 1.85, 0, 1.4, 0));
+        const cy = new THREE.Mesh(geo.cyl, mats.rust); cy.scale.set(0.5, 1.2, 0.5); cy.position.set(-0.8, 2.3, 0); cy.castShadow = true; g.add(cy);
+        g.add(box(mats.screen, 0.5, 0.25, 0.04, 0.8, 1.2, 0.92)); add();
+        this.staticBox(body, e.x, y + 0.9, e.z, 1.5, 0.9, 0.9, e.ry);
+        this.addInter({ id: e.id, kind: 'generator', pos: () => pos(1), radius: 2.4, label: () => 'Осмотреть генератор', use: () => ctx.engine.inspectGenerator(e.id) });
+        break;
+      }
+      case 'bed': {
+        g.add(box(mats.metal, 2, 0.4, 0.9, 0, 0.3, 0)); g.add(box(mats.plastic, 1.9, 0.14, 0.82, 0, 0.55, 0)); g.add(box(mats.panel, 0.4, 0.12, 0.6, -0.7, 0.7, 0)); add();
+        this.staticBox(body, e.x, y + 0.35, e.z, 1, 0.35, 0.45, e.ry);
+        this.addInter({ id: e.id, kind: 'bed', pos: () => pos(0.6), radius: 1.5, label: () => 'Лечь спать (8 часов)', use: () => ctx.engine.sleep() });
+        break;
+      }
+      case 'medstation': {
+        g.add(box(mats.panel, 0.9, 1.7, 0.5, 0, 0.85, 0)); g.add(box(mats.red, 0.3, 0.3, 0.04, 0, 1.3, 0.26)); g.add(box(mats.screen, 0.4, 0.2, 0.04, 0, 0.9, 0.26)); add();
+        this.staticBox(body, e.x, y + 0.85, e.z, 0.45, 0.85, 0.25, e.ry);
+        this.addInter({ id: e.id, kind: 'med', pos: () => pos(1.1), radius: 1.5, label: () => 'Медицинская станция (15 кр.)', use: () => {
+          const s = G(); if (s.hp >= s.maxHp()) { s.notify('Вы здоровы. Станция разочарована.'); return; }
+          if (!s.removeItem('credits', 15)) { s.notify('Недостаточно кредитов', 'bad'); return; }
+          s.setHp(s.maxHp()); s.notify('Станция залатала вас: «Ваша боль нам небезразлична. Ваш кошелёк — тоже.»', 'good'); ctx.audio?.ui('good');
+        } });
+        break;
+      }
+      case 'vending': {
+        g.add(box(mats.explosive, 1, 1.9, 0.8, 0, 0.95, 0)); g.add(box(mats.screen, 0.7, 1.0, 0.04, 0, 1.15, 0.41)); add();
+        this.staticBox(body, e.x, y + 0.95, e.z, 0.5, 0.95, 0.4, e.ry);
+        this.addInter({ id: e.id, kind: 'vending', pos: () => pos(1.1), radius: 1.5, label: () => 'Торговый автомат: паёк (12 кр.)', use: () => {
+          const s = G(); if (!s.removeItem('credits', 12)) { s.notify('Автомат: «Ваша платёжеспособность не подтверждена.»', 'bad'); return; }
+          s.addItem('ration', 1); s.notify('Автомат: «Вы — наш 4 000 000-й клиент! Приз не предусмотрен.»');
+        } });
+        break;
+      }
+      case 'workbench': {
+        g.add(box(mats.wood, 2.2, 0.9, 0.9, 0, 0.45, 0)); g.add(box(mats.metal, 0.5, 0.3, 0.4, 0.6, 1.05, 0)); add();
+        this.staticBox(body, e.x, y + 0.45, e.z, 1.1, 0.45, 0.45, e.ry);
+        this.addInter({ id: e.id, kind: 'workbench', pos: () => pos(1), radius: 1.8, label: () => 'Верстак: ремонт и крафт', use: () => G().setUi({ craft: true }) });
+        break;
+      }
+      case 'radio': {
+        g.add(box(mats.plastic, 0.5, 0.3, 0.25, 0, 0.15, 0)); g.add(box(mats.screen, 0.2, 0.1, 0.02, 0, 0.17, 0.13)); add();
+        this.staticBox(body, e.x, y + 0.15, e.z, 0.25, 0.15, 0.13, e.ry);
+        let i = 0;
+        this.addInter({ id: e.id, kind: 'radio', pos: () => pos(0.2), radius: 1.3, label: () => 'Включить радио', use: () => { G().notify(RADIO_LINES[(i++ + Math.floor(Math.random() * 3)) % RADIO_LINES.length]); ctx.audio?.radio(pos(0.2)); G().addCodex('bureau'); } });
+        break;
+      }
+      case 'sign': {
+        g.add(box(mats.metal, 0.1, 1.6, 0.1, 0, 0.8, 0)); g.add(box(mats.amber, 1.2, 0.7, 0.06, 0, 1.6, 0)); add();
+        this.addInter({ id: e.id, kind: 'sign', pos: () => pos(1.5), radius: 2, label: () => 'Прочитать табличку', use: () => {
+          G().notify(e.text ?? '…', 'info');
+          if (e.id === 'sign_vault') { G().setFlag('foundSecret', true); if (!G().quests.echo) G().startQuest('echo', 'Надпись на бетоне: «Проверь стену — ту, что слишком ровная». Осмотрите стены рядом.'); }
+        } });
+        break;
+      }
+      case 'breaker': {
+        g.add(box(mats.metal, 0.5, 0.9, 0.2, 0, 1.1, 0)); g.add(box(mats.red, 0.1, 0.3, 0.1, 0, 1.2, 0.12)); add();
+        this.staticBox(body, e.x, y + 1.1, e.z, 0.25, 0.45, 0.1, e.ry);
+        this.addInter({ id: e.id, kind: 'breaker', pos: () => pos(1.1), radius: 1.5, label: () => (ctx.turretsOff ? 'Рубильник: включить турели' : 'Рубильник: обесточить турели'), use: () => ctx.engine.toggleTurrets() });
+        break;
+      }
+      case 'table': case 'counter': case 'crateStatic': {
+        const sx = e.sx ?? 1, sy = e.sy ?? 1, sz = e.sz ?? 1;
+        g.add(box(e.kind === 'counter' ? mats.amber : mats.wood, sx, sy, sz, 0, sy / 2, 0)); add();
+        this.staticBox(body, e.x, y + sy / 2, e.z, sx / 2, sy / 2, sz / 2, e.ry);
+        break;
+      }
+      default: break;
+    }
+  }
+
+  disablePhysics() {
+    if (!this.phys) return;
+    for (const p of this.props) {
+      if (p.disposed) continue;
+      const t = p.body.translation();
+      ctx.ws.props[p.id] = { ...ctx.ws.props[p.id], x: t.x, y: t.y, z: t.z };
+      ctx.props.delete(p.id);
+      if (ctx.heldProp === p) ctx.engine.dropHeld();
+      p.dispose();
+    }
+    for (const a of this.actors) { a.dispose(); ctx.actors.delete(a); if (ctx.companion === a) ctx.companion = null; }
+    for (const d of this.doors) { ctx.doors.delete(d.id); d.dispose(); }
+    for (const i of this.inter) ctx.interactables.delete(i);
+    for (const o of this.ents) ctx.scene.remove(o);
+    ctx.physics.removeBody(this.phys.body);
+    this.props = []; this.actors = []; this.doors = []; this.inter = []; this.ents = []; this.phys = null;
+  }
+
+  dispose() {
+    this.disablePhysics();
+    ctx.scene.remove(this.group);
+    this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry && m.geometry !== geo.box && !Object.values(geo).includes(m.geometry as any)) m.geometry.dispose(); });
+    for (const l of this.lamps) { const i = ctx.lamps.indexOf(l); if (i >= 0) ctx.lamps.splice(i, 1); }
+  }
+}
+
+export class ChunkManager {
+  chunks = new Map<string, Chunk>();
+  landmarks = new Map<string, THREE.Group>();
+  R = 4; RP = 2;
+  get count() { return this.chunks.size; }
+
+  ensure(cx: number, cz: number) {
+    const k = cx + ',' + cz;
+    let c = this.chunks.get(k);
+    if (!c) { c = new Chunk(cx, cz); this.chunks.set(k, c); }
+    return c;
+  }
+  update(px: number, pz: number, maxLoads = 1) {
+    const pcx = Math.floor(px / CHUNK), pcz = Math.floor(pz / CHUNK);
+    let loads = 0;
+    // физика: ближайшие в первую очередь
+    const order: [number, number, number][] = [];
+    for (let dx = -this.R; dx <= this.R; dx++) for (let dz = -this.R; dz <= this.R; dz++) order.push([dx, dz, dx * dx + dz * dz]);
+    order.sort((a, b) => a[2] - b[2]);
+    for (const [dx, dz] of order) {
+      if (loads >= maxLoads) break;
+      const cx = pcx + dx, cz = pcz + dz, k = cx + ',' + cz;
+      const ex = this.chunks.get(k);
+      const near = Math.max(Math.abs(dx), Math.abs(dz)) <= this.RP;
+      if (!ex) { this.ensure(cx, cz); loads++; if (near) this.chunks.get(k)!.enablePhysics(); }
+      else if (near && !ex.phys) { ex.enablePhysics(); loads++; }
+    }
+    for (const [k, c] of this.chunks) {
+      const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
+      if (d > this.R + 1) { c.dispose(); this.chunks.delete(k); }
+      else if (d > this.RP + 1 && c.phys) c.disablePhysics();
+    }
+    this.updateLandmarks(px, pz);
+  }
+  updateLandmarks(px: number, pz: number) {
+    const li = Math.floor(px / LCELL), lj = Math.floor(pz / LCELL);
+    for (let di = -3; di <= 3; di++) for (let dj = -3; dj <= 3; dj++) {
+      const i = li + di, j = lj + dj, k = i + ',' + j;
+      if (this.landmarks.has(k)) continue;
+      const l = landmarkAt(i, j);
+      if (!l) continue;
+      const g = buildLandmark(l);
+      g.position.set(l.x, heightAt(l.x, l.z), l.z);
+      ctx.scene.add(g); this.landmarks.set(k, g);
+    }
+    for (const [k, g] of this.landmarks) {
+      const [i, j] = k.split(',').map(Number);
+      if (Math.abs(i - li) > 4 || Math.abs(j - lj) > 4) { ctx.scene.remove(g); this.landmarks.delete(k); }
+    }
+  }
+  refreshAt(x: number, z: number) {
+    const c = this.chunks.get(Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK));
+    if (c?.phys) { c.disablePhysics(); c.enablePhysics(); }
+  }
+  clear() {
+    for (const c of this.chunks.values()) c.dispose();
+    this.chunks.clear();
+    for (const g of this.landmarks.values()) ctx.scene.remove(g);
+    this.landmarks.clear();
+  }
+}

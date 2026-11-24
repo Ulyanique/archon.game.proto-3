@@ -1,0 +1,336 @@
+import { create } from 'zustand';
+import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
+
+export interface Character {
+  name: string; gender: 'м' | 'ж'; archetype: string; background: string;
+  special: Record<SpecialKey, number>; tags: SkillKey[]; invested: Partial<Record<SkillKey, number>>;
+  level: number; xp: number; skillPoints: number; perkPoints: number; perks: string[];
+}
+export interface Stack { id: string; qty: number }
+export interface QuestState { status: 'active' | 'done' | 'failed'; stage: number; notes: string[]; outcome?: string }
+export interface Note { id: number; text: string; kind: 'info' | 'good' | 'bad' | 'xp' }
+export type Panel = null | 'inventory' | 'character' | 'skills' | 'perks' | 'quests' | 'map' | 'factions' | 'companions' | 'archive' | 'settings' | 'pause' | 'journal';
+
+export const DEFAULT_BINDINGS: Record<string, string> = {
+  forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', crouch: 'ControlLeft', jump: 'Space',
+  interact: 'KeyE', reload: 'KeyR', grab: 'KeyG', inventory: 'KeyI', character: 'KeyC', map: 'KeyM', journal: 'KeyJ',
+  menu: 'Tab', tactical: 'KeyT', endTurn: 'Enter', flashlight: 'KeyF',
+};
+export const BIND_LABELS: Record<string, string> = {
+  forward: 'Вперёд', back: 'Назад', left: 'Влево', right: 'Вправо', sprint: 'Бег', crouch: 'Приседание', jump: 'Прыжок',
+  interact: 'Взаимодействие', reload: 'Перезарядка', grab: 'Схватить объект', inventory: 'Инвентарь', character: 'Персонаж',
+  map: 'Карта', journal: 'Журнал', menu: 'Быстрое меню', tactical: 'Тактический режим', endTurn: 'Закончить ход', flashlight: 'Фонарь',
+};
+
+export interface Settings {
+  quality: 'low' | 'medium' | 'high' | 'ultra'; sens: number; adsSens: number; invertY: boolean; fov: number;
+  master: number; music: number; sfx: number; ambient: number; survival: 'off' | 'light' | 'normal';
+  minimap: boolean; compass: boolean; markers: boolean; bindings: Record<string, string>; autosave: boolean;
+}
+const loadSettings = (): Settings => {
+  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true };
+  try {
+    const raw = localStorage.getItem('archon.settings');
+    if (raw) { const p = JSON.parse(raw); return { ...def, ...p, bindings: { ...DEFAULT_BINDINGS, ...(p.bindings || {}) } }; }
+  } catch { /* ignore */ }
+  return def;
+};
+
+export interface UiState {
+  panel: Panel;
+  dialogue: { npcId: string; name: string; node: string; role?: string; dlg: string; trader?: 'general' | 'medical' } | null;
+  terminal: { id: string; content: string } | null;
+  loot: { id: string; name: string } | null;
+  trade: { npcId: string; name: string; kind: 'general' | 'medical' } | null;
+  lock: { doorId: string; name: string } | null;
+  craft: boolean;
+  dead: boolean;
+}
+const emptyUi: UiState = { panel: null, dialogue: null, terminal: null, loot: null, trade: null, lock: null, craft: false, dead: false };
+
+export const defaultSpecial = (): Record<SpecialKey, number> => ({ STR: 5, PER: 5, END: 5, CHA: 5, INT: 5, AGI: 5, LCK: 5 });
+
+export interface Snapshot {
+  character: Character; hp: number; stamina: number; hunger: number; thirst: number; rad: number; credits: number; inventory: Stack[];
+  equipped: { weapon: string | null; armor: string | null }; hotbar: (string | null)[]; mags: Record<string, number>;
+  quests: Record<string, QuestState>; flags: Record<string, any>; rep: Record<FactionKey, number>; karma: number; codex: string[];
+  discovered: string[]; companion: { met: boolean; recruited: boolean; rel: number }; time: number;
+}
+
+interface Game extends Snapshot {
+  phase: 'menu' | 'create' | 'loading' | 'playing';
+  loadingText: string; loadingPct: number;
+  ui: UiState; notes: Note[]; settings: Settings; companionPresent: boolean;
+  setPhase: (p: Game['phase']) => void;
+  setLoading: (t: string, p: number) => void;
+  newGame: (c: Character) => void;
+  restore: (s: Snapshot) => void;
+  snapshot: () => Snapshot;
+  notify: (text: string, kind?: Note['kind']) => void;
+  dismissNote: (id: number) => void;
+  setUi: (u: Partial<UiState>) => void;
+  closeUi: () => void;
+  addItem: (id: string, qty?: number) => void;
+  removeItem: (id: string, qty?: number) => boolean;
+  count: (id: string) => number;
+  equip: (id: string) => void;
+  useItem: (id: string) => void;
+  giveXp: (n: number, why?: string) => void;
+  spendSkill: (k: SkillKey) => void;
+  takePerk: (id: string) => void;
+  hasPerk: (id: string) => boolean;
+  skill: (k: SkillKey) => number;
+  check: (k: SkillKey, diff: number, bonus?: number) => 'full' | 'partial' | 'fail';
+  chance: (k: SkillKey, diff: number) => number;
+  special: (k: SpecialKey) => number;
+  setFlag: (k: string, v: any) => void;
+  flag: (k: string) => any;
+  addRep: (f: FactionKey, n: number) => void;
+  addKarma: (n: number) => void;
+  startQuest: (id: string, note: string) => void;
+  advanceQuest: (id: string, stage: number, note?: string) => void;
+  finishQuest: (id: string, status: 'done' | 'failed', outcome: string, note?: string) => void;
+  discover: (id: string) => void;
+  addCodex: (id: string) => void;
+  setHotbar: (i: number, id: string | null) => void;
+  updateSettings: (s: Partial<Settings>) => void;
+  setMag: (id: string, n: number) => void;
+  maxHp: () => number;
+  carryCap: () => number;
+  weight: () => number;
+  price: (id: string, buying: boolean) => number;
+  setHp: (n: number) => void;
+}
+
+let noteId = 1;
+const fresh = (): Snapshot => ({
+  character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: defaultSpecial(), tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
+  hp: 100, stamina: 100, hunger: 0, thirst: 0, rad: 0, credits: 100, inventory: [], equipped: { weapon: null, armor: null },
+  hotbar: Array(8).fill(null), mags: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 }, karma: 0, codex: [], discovered: [],
+  companion: { met: false, recruited: false, rel: 0 }, time: 16 * 60 + 30,
+});
+
+export const useGame = create<Game>((set, get) => ({
+  ...fresh(),
+  phase: 'menu', loadingText: '', loadingPct: 0, ui: { ...emptyUi }, notes: [], settings: loadSettings(), companionPresent: false,
+  setPhase: (phase) => set({ phase }),
+  setLoading: (loadingText, loadingPct) => set({ loadingText, loadingPct }),
+
+  newGame: (c) => {
+    const f = fresh();
+    f.character = c;
+    const bg = c.background;
+    if (bg === 'courier') f.rep.eidos = 15;
+    if (bg === 'native') f.rep.obshchina = 15;
+    if (bg === 'drifter') f.credits += 100;
+    f.inventory = [{ id: 'pistol_r9', qty: 1 }, { id: 'ammo_9mm', qty: 36 }, { id: 'wrench', qty: 1 }, { id: 'ration', qty: 2 }, { id: 'water', qty: 2 }, { id: 'bandage', qty: 2 }, { id: 'grenade', qty: 2 }, { id: 'jacket', qty: 1 }];
+    if (c.archetype === 'engineer') f.inventory.push({ id: 'toolkit', qty: 1 });
+    if (c.archetype === 'scout') f.inventory.push({ id: 'lockpicks', qty: 1 });
+    if (c.archetype === 'scientist') f.inventory.push({ id: 'multitool', qty: 1 });
+    if (c.archetype === 'soldier') f.inventory.push({ id: 'carbine_bee', qty: 1 }, { id: 'ammo_545', qty: 60 });
+    f.equipped = { weapon: c.archetype === 'soldier' ? 'carbine_bee' : 'pistol_r9', armor: 'jacket' };
+    f.hotbar = [f.equipped.weapon, 'wrench', 'grenade', 'bandage', null, null, null, null];
+    f.mags = { pistol_r9: 12, carbine_bee: 30 };
+    f.hp = 80 + c.special.END * 10 + (c.perks.includes('survivor') ? 20 : 0);
+    set({ ...f, notes: [], ui: { ...emptyUi }, companionPresent: false });
+  },
+  restore: (s) => set({ ...s, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
+  snapshot: () => {
+    const g = get();
+    return JSON.parse(JSON.stringify({
+      character: g.character, hp: g.hp, stamina: g.stamina, hunger: g.hunger, thirst: g.thirst, rad: g.rad, credits: g.credits, inventory: g.inventory,
+      equipped: g.equipped, hotbar: g.hotbar, mags: g.mags, quests: g.quests, flags: g.flags, rep: g.rep, karma: g.karma, codex: g.codex,
+      discovered: g.discovered, companion: g.companion, time: g.time,
+    }));
+  },
+
+  notify: (text, kind = 'info') => {
+    const id = noteId++;
+    set((s) => ({ notes: [...s.notes.slice(-5), { id, text, kind }] }));
+    setTimeout(() => get().dismissNote(id), 5200);
+  },
+  dismissNote: (id) => set((s) => ({ notes: s.notes.filter((n) => n.id !== id) })),
+  setUi: (u) => set((s) => ({ ui: { ...s.ui, ...u } })),
+  closeUi: () => set({ ui: { ...emptyUi } }),
+
+  addItem: (id, qty = 1) => {
+    if (id === 'credits') { set((s) => ({ credits: s.credits + qty })); return; }
+    set((s) => {
+      const inv = s.inventory.map((x) => ({ ...x }));
+      const def = ITEMS[id];
+      const ex = inv.find((x) => x.id === id);
+      if (ex && def?.stack !== false && (def?.stack || def?.cat === 'ammo')) ex.qty += qty;
+      else if (ex && def?.stack) ex.qty += qty;
+      else if (ex) ex.qty += qty; // нестекуемые считаются счётчиком
+      else inv.push({ id, qty });
+      return { inventory: inv };
+    });
+  },
+  removeItem: (id, qty = 1) => {
+    if (id === 'credits') { if (get().credits < qty) return false; set((s) => ({ credits: s.credits - qty })); return true; }
+    const have = get().count(id);
+    if (have < qty) return false;
+    set((s) => {
+      let inv = s.inventory.map((x) => (x.id === id ? { ...x, qty: x.qty - qty } : x)).filter((x) => x.qty > 0);
+      const eq = { ...s.equipped };
+      if (!inv.find((x) => x.id === eq.weapon)) eq.weapon = null;
+      if (!inv.find((x) => x.id === eq.armor)) eq.armor = null;
+      inv = inv.slice();
+      return { inventory: inv, equipped: eq };
+    });
+    return true;
+  },
+  count: (id) => (id === 'credits' ? get().credits : get().inventory.find((x) => x.id === id)?.qty ?? 0),
+  equip: (id) => {
+    const d = ITEMS[id];
+    if (!d || get().count(id) < 1) return;
+    if (d.weapon) set((s) => ({ equipped: { ...s.equipped, weapon: id } }));
+    else if (d.armor) set((s) => ({ equipped: { ...s.equipped, armor: id } }));
+  },
+  useItem: (id) => {
+    const g = get(); const d = ITEMS[id];
+    if (!d || g.count(id) < 1) return;
+    const heal = (d.heal ?? 0) * (g.hasPerk('field_medic') ? 1.5 : 1);
+    if (d.cat === 'med' && id !== 'antirad') {
+      if (g.hp >= g.maxHp()) { g.notify('Здоровье уже полное'); return; }
+      g.removeItem(id, 1);
+      set({ hp: Math.min(g.maxHp(), g.hp + heal), stamina: id === 'stim' ? 100 : g.stamina });
+      g.notify(`${d.name}: +${Math.round(heal)} здоровья`, 'good');
+    } else if (id === 'antirad') { g.removeItem(id, 1); set({ rad: 0 }); g.notify('Радиация выведена', 'good'); }
+    else if (d.cat === 'food') { g.removeItem(id, 1); set({ hunger: Math.max(0, g.hunger - 45), hp: Math.min(g.maxHp(), g.hp + 4) }); g.notify('Голод утолён'); }
+    else if (d.cat === 'water') { g.removeItem(id, 1); set({ thirst: Math.max(0, g.thirst - 50) }); g.notify('Жажда утолена'); }
+    else if (d.weapon || d.armor) g.equip(id);
+    else if (id === 'data_shard') { g.addCodex('courier_log'); g.notify('Воспроизведён аудиодневник — запись добавлена в Архив', 'good'); }
+    else if (id === 'archon_fragment') { g.addCodex('fragment'); g.notify('Фрагмент гудит. В голове — чужая мысль, похожая на вопрос.'); }
+    else g.notify('Этот предмет нельзя использовать напрямую');
+  },
+  giveXp: (n, why) => {
+    const s = get(); const c = { ...s.character };
+    c.xp += n;
+    let lvl = false;
+    while (c.level < MAX_LEVEL && c.xp >= xpForLevel(c.level)) {
+      c.xp -= xpForLevel(c.level); c.level++; lvl = true;
+      c.skillPoints += 5 + c.special.INT;
+      if (c.level % 2 === 0) c.perkPoints++;
+    }
+    set({ character: c });
+    s.notify(`+${n} опыта${why ? ' — ' + why : ''}`, 'xp');
+    if (lvl) { s.notify(`Новый уровень: ${c.level}! Очки навыков: ${c.skillPoints}`, 'good'); set({ hp: Math.max(get().hp, get().hp) }); }
+  },
+  spendSkill: (k) => {
+    const s = get(); const c = { ...s.character, invested: { ...s.character.invested } };
+    if (c.skillPoints < 1 || s.skill(k) >= 100) return;
+    c.skillPoints--; c.invested[k] = (c.invested[k] || 0) + 1;
+    set({ character: c });
+  },
+  takePerk: (id) => {
+    const s = get(); const p = PERKS.find((x) => x.id === id);
+    if (!p || s.character.perkPoints < 1 || s.character.perks.includes(id) || s.character.level < p.level) return;
+    for (const k of Object.keys(p.req || {}) as SpecialKey[]) if (s.character.special[k] < (p.req as any)[k]) return;
+    if (p.skill && s.skill(p.skill[0]) < p.skill[1]) return;
+    set({ character: { ...s.character, perkPoints: s.character.perkPoints - 1, perks: [...s.character.perks, id] } });
+    if (id === 'survivor') set({ hp: s.hp + 20 });
+    s.notify(`Перк получен: ${p.name}`, 'good');
+  },
+  hasPerk: (id) => get().character.perks.includes(id),
+  special: (k) => get().character.special[k],
+  skill: (key) => {
+    const g = get(); const c = g.character;
+    const def = SKILLS.find((s) => s.key === key)!;
+    let v = def.base(c.special) + (c.invested[key] || 0) * 2 + (c.tags.includes(key) ? 20 : 0);
+    const p = c.perks;
+    if (p.includes('tech_genius') && (key === 'hacking' || key === 'science' || key === 'engineering')) v += 10;
+    if (p.includes('field_medic') && key === 'medicine') v += 15;
+    if (p.includes('negotiator') && key === 'speech') v += 15;
+    if (g.count('lockpicks') && key === 'lockpicking') v += 10;
+    if (g.count('toolkit') && (key === 'repair' || key === 'engineering')) v += 10;
+    if (g.count('multitool') && key === 'hacking') v += 10;
+    const bg = c.background;
+    if ((bg === 'courier' && key === 'electronics') || (bg === 'native' && key === 'survival') || (bg === 'fugitive' && key === 'science') || (bg === 'drifter' && key === 'stealth')) v += 10;
+    if (g.companionPresent && key === 'hacking') v += 10;
+    return Math.min(130, Math.round(v));
+  },
+  chance: (k, diff) => {
+    const g = get();
+    const v = g.skill(k) + (g.character.special.LCK - 5) * 2;
+    return Math.max(0, Math.min(1, (v - diff + 15) / 30));
+  },
+  check: (k, diff, bonus = 0) => {
+    const g = get();
+    const v = g.skill(k) + bonus + (g.character.special.LCK - 5) * 2;
+    const score = v - diff + (Math.random() * 30 - 15);
+    return score >= 0 ? 'full' : score >= -18 ? 'partial' : 'fail';
+  },
+  setFlag: (k, v) => set((s) => ({ flags: { ...s.flags, [k]: v } })),
+  flag: (k) => get().flags[k],
+  addRep: (f, n) => {
+    set((s) => ({ rep: { ...s.rep, [f]: Math.max(-100, Math.min(100, s.rep[f] + n)) } }));
+    const nm = f === 'obshchina' ? 'Община Шлюза' : 'Технократы «Эйдос»';
+    get().notify(`${nm}: репутация ${n > 0 ? '+' : ''}${n}`, n > 0 ? 'good' : 'bad');
+  },
+  addKarma: (n) => set((s) => ({ karma: s.karma + n })),
+  startQuest: (id, note) => {
+    if (get().quests[id]) return;
+    set((s) => ({ quests: { ...s.quests, [id]: { status: 'active', stage: 1, notes: [note] } } }));
+    get().notify('Новое задание добавлено в журнал', 'good');
+  },
+  advanceQuest: (id, stage, note) => {
+    const q = get().quests[id];
+    if (!q || q.status !== 'active' || stage <= q.stage) return;
+    set((s) => ({ quests: { ...s.quests, [id]: { ...q, stage, notes: note ? [...q.notes, note] : q.notes } } }));
+    get().notify('Журнал обновлён');
+  },
+  finishQuest: (id, status, outcome, note) => {
+    const q = get().quests[id] || { status: 'active', stage: 1, notes: [] };
+    set((s) => ({ quests: { ...s.quests, [id]: { ...q, status, outcome, notes: note ? [...q.notes, note] : q.notes } } }));
+    get().notify(status === 'done' ? 'Задание выполнено' : 'Задание провалено', status === 'done' ? 'good' : 'bad');
+  },
+  discover: (id) => { if (!get().discovered.includes(id)) { set((s) => ({ discovered: [...s.discovered, id] })); } },
+  addCodex: (id) => { if (!get().codex.includes(id)) set((s) => ({ codex: [...s.codex, id] })); },
+  setHotbar: (i, id) => set((s) => { const h = s.hotbar.slice(); h[i] = id; return { hotbar: h }; }),
+  updateSettings: (p) => {
+    set((s) => ({ settings: { ...s.settings, ...p } }));
+    try { localStorage.setItem('archon.settings', JSON.stringify(get().settings)); } catch { /* ignore */ }
+  },
+  setMag: (id, n) => set((s) => ({ mags: { ...s.mags, [id]: n } })),
+  maxHp: () => 80 + get().character.special.END * 10 + get().character.level * 5 + (get().hasPerk('survivor') ? 20 : 0),
+  carryCap: () => 40 + get().character.special.STR * 10,
+  weight: () => get().inventory.reduce((a, s) => a + (ITEMS[s.id]?.weight ?? 0) * s.qty, 0),
+  setHp: (n) => set({ hp: Math.max(0, Math.min(get().maxHp(), n)) }),
+  price: (id, buying) => {
+    const g = get(); const d = ITEMS[id];
+    if (!d) return 0;
+    const barter = g.skill('barter');
+    let m: number;
+    if (buying) {
+      m = 1.45 - barter / 260 - (g.hasPerk('negotiator') ? 0.1 : 0) - g.character.special.CHA * 0.01;
+      const power = g.flags.power ?? 'dark';
+      if (power === 'dark' || power === 'stolen') m *= 1.2;
+      if (power === 'restored' || power === 'shared') m *= 0.92;
+      if (g.rep.obshchina >= 25) m *= 0.92;
+      if (g.rep.obshchina <= -25) m *= 1.25;
+      if (d.cat === 'electronics' || d.cat === 'component') { if (g.flags.complexCut) m *= 1.35; }
+    } else m = 0.35 + barter / 340 + (g.hasPerk('manipulator') ? 0.15 : 0);
+    return Math.max(1, Math.round(d.value * m));
+  },
+}));
+
+// ---- HUD store (частые обновления из движка, отдельно от тяжёлых меню) ----
+export interface HudTarget { x: number; y: number; name: string; hp: number; chance: number }
+interface Hud {
+  mag: number; reserve: number; weapon: string; interact: string | null; interactLocked: boolean; threat: number; aim: boolean;
+  yaw: number; px: number; pz: number; py: number; tactical: boolean; ap: number; maxAp: number; phase: 'player' | 'enemy';
+  targets: HudTarget[]; locked: boolean; hitMark: number; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
+  enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; held: string | null; speed: number; hurt: number; contextLost: boolean;
+}
+export const useHud = create<Hud>(() => ({
+  mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
+  maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
+  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false,
+}));
+
+export const isUiOpen = () => {
+  const u = useGame.getState().ui;
+  return !!(u.panel || u.dialogue || u.terminal || u.loot || u.trade || u.lock || u.craft || u.dead);
+};
+export { SPECIAL_KEYS };

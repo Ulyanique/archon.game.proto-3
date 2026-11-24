@@ -1,0 +1,11 @@
+{
+  "name": "ARCHON",
+  "short_name": "ARCHON",
+  "description": "ARCHON — научно-фантастическая RPG от первого лица с бесконечным миром и честной физикой",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050706",
+  "theme_color": "#0a0c0b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
