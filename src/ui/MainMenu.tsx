@@ -4,6 +4,7 @@ import { engine } from '@/game/engine';
 import { listSaves, deleteSave, type SaveMeta } from '@/game/save';
 import { Btn, Panel } from './kit';
 import { SettingsPanel } from './Panels';
+import keyart from '@/assets/menu-keyart.jpg';
 
 function compat() {
   try {
@@ -12,81 +13,164 @@ function compat() {
   } catch { return { webgl2: false, idb: false, audio: false, webgpu: false }; }
 }
 
+/* Искры задаём заранее, а не через Math.random на рендере: экран обязан быть
+   одинаковым на каждом открытии и не перезапускать анимацию при ререндере. */
+const EMBERS = Array.from({ length: 14 }, (_, i) => ({
+  left: (i * 137.5 + 11) % 96,
+  size: 1.6 + (i * 7 % 3) * 0.8,
+  dur: 8 + (i * 13 % 7),
+  delay: -(i * 2.37),
+  dx: ((i * 29) % 64) - 32,
+  o: 0.35 + (i * 11 % 5) * 0.13,
+}));
+
+type View = 'main' | 'load' | 'settings' | 'controls' | 'about';
+
+function MenuBtn({ num, label, primary, onClick, disabled, autoFocus }: {
+  num: string; label: string; primary?: boolean; onClick: () => void; disabled?: boolean; autoFocus?: boolean;
+}) {
+  return (
+    <button
+      autoFocus={autoFocus}
+      disabled={disabled}
+      onClick={onClick}
+      className={[
+        'group flex w-full items-baseline gap-4 border px-4 py-[11px] text-left uppercase backdrop-blur-[2px]',
+        'transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e3a23c]',
+        'disabled:cursor-not-allowed disabled:opacity-30',
+        primary
+          ? 'border-[#e3a23c]/70 bg-[#e3a23c]/12 text-[#f2c063] shadow-[0_0_28px_rgba(227,162,60,0.18),inset_0_0_18px_rgba(227,162,60,0.06)] hover:bg-[#e3a23c]/22'
+          : 'border-[#3a453f]/70 bg-black/45 text-[#cdd6d0] hover:translate-x-1.5 hover:border-[#e3a23c]/70 hover:bg-[#e3a23c]/10 hover:text-[#f2c063]',
+      ].join(' ')}
+    >
+      <span className={`text-[10px] tracking-[0.35em] transition-colors ${primary ? 'text-[#e3a23c]' : 'text-[#6d7a71] group-hover:text-[#e3a23c]'}`}>{num}</span>
+      <span className="text-[13px] font-bold tracking-[0.3em]">{label}</span>
+      <span aria-hidden className="ml-auto -translate-x-2 text-[#e3a23c] opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">→</span>
+    </button>
+  );
+}
+
+const ok = (v: boolean) => (v ? '✓' : '✗');
+
 export function MainMenu() {
-  const [view, setView] = useState<'main' | 'load' | 'settings' | 'controls' | 'about'>('main');
+  const [view, setView] = useState<View>('main');
   const [saves, setSaves] = useState<SaveMeta[]>([]);
   const setPhase = useGame((s) => s.setPhase);
   const c = compat();
   useEffect(() => { listSaves().then(setSaves); }, [view]);
 
   return (
-    <div className="scan absolute inset-0 overflow-hidden bg-[#070908]">
-      <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg,#0b100e 0%,#1b1710 62%,#3a2a14 100%)' }} />
-      <svg className="absolute bottom-0 left-0 w-full" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMax slice">
-        <defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#0d0f0e" /><stop offset="1" stopColor="#2b2012" /></linearGradient></defs>
-        <rect x="120" y="60" width="46" height="360" fill="url(#g1)" /><rect x="102" y="120" width="82" height="14" fill="#0b0c0b" />
-        <polygon points="300,420 330,150 360,150 390,420" fill="#101211" /><rect x="326" y="120" width="38" height="40" fill="#0b0c0b" />
-        <rect x="520" y="200" width="30" height="220" fill="#0c0d0d" /><rect x="640" y="140" width="30" height="280" fill="#0c0d0d" /><rect x="500" y="130" width="190" height="26" fill="#0a0b0b" />
-        {Array.from({ length: 14 }).map((_, i) => <rect key={i} x={540 + i * 10} y={132} width="3" height="6" fill="#e3a23c" opacity={0.5 + (i % 3) * 0.2} />)}
-        <rect x="860" y="30" width="60" height="390" fill="#0e100f" /><rect x="940" y="90" width="40" height="330" fill="#0b0d0c" /><rect x="1040" y="170" width="70" height="250" fill="#0d0f0e" />
-        <path d="M0 380 Q200 340 400 370 T800 360 T1200 375 V420 H0Z" fill="#050606" />
-        {Array.from({ length: 9 }).map((_, i) => <rect key={i} x={868} y={60 + i * 38} width="44" height="4" fill="#e3a23c" opacity={0.15 + (i % 4) * 0.12} />)}
-      </svg>
-      <div className="absolute inset-0 vignette" />
-      <div className="relative z-10 flex h-full flex-col items-center justify-center px-4">
-        <div className="mb-1 text-[11px] uppercase tracking-[0.6em] text-[#7d8a82]">Постцивилизационная RPG</div>
-        <h1 className="text-[clamp(56px,11vw,128px)] font-black leading-none tracking-[0.2em] text-[#e8dcc4]" style={{ textShadow: '0 0 30px rgba(227,162,60,0.35)' }}>ARCHON</h1>
-        <div className="mb-8 mt-2 text-xs tracking-[0.35em] text-[#e3a23c]">БЕСКОНЕЧНЫЙ МИР · ЧЕСТНАЯ ФИЗИКА</div>
+    <div className="scan absolute inset-0 select-none overflow-hidden bg-[#05080a] text-[#cdd6d0]">
+      {/* Ключ-арт: одна статичная картинка вместо градиента и рукописного SVG-силуэта. */}
+      <img
+        src={keyart}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className="menu-art pointer-events-none absolute inset-0 h-full w-full object-cover object-[64%_42%]"
+      />
+      {/* Скримы: тень слева под текст, уход в черноту снизу и по краям. */}
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,rgba(4,7,6,0.94)_0%,rgba(4,7,6,0.78)_26%,rgba(4,7,6,0.25)_52%,rgba(4,7,6,0.05)_70%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(3,5,5,0.88)_0%,transparent_26%)]" />
+      <div className="pointer-events-none absolute inset-0 vignette" />
+      {/* Искры из-под колёс и телеграфных столбов. */}
+      {EMBERS.map((e, i) => (
+        <span
+          key={i}
+          aria-hidden
+          className="ember pointer-events-none absolute bottom-0 rounded-full bg-[#e8b45a]"
+          style={{ left: `${e.left}%`, width: e.size, height: e.size, ['--dx' as string]: `${e.dx}px`, ['--dur' as string]: `${e.dur}s`, ['--delay' as string]: `${e.delay}s`, ['--eo' as string]: e.o, boxShadow: '0 0 6px rgba(232,180,90,0.8)' }}
+        />
+      ))}
+      {/* Угловые скобки — рамка бортового терминала. */}
+      <div aria-hidden className="pointer-events-none absolute left-4 top-4 h-7 w-7 border-l-2 border-t-2 border-[#e3a23c]/35" />
+      <div aria-hidden className="pointer-events-none absolute right-4 top-4 h-7 w-7 border-r-2 border-t-2 border-[#e3a23c]/35" />
+      <div aria-hidden className="pointer-events-none absolute bottom-4 left-4 h-7 w-7 border-b-2 border-l-2 border-[#e3a23c]/35" />
+      <div aria-hidden className="pointer-events-none absolute bottom-4 right-4 h-7 w-7 border-b-2 border-r-2 border-[#e3a23c]/35" />
 
-        {view === 'main' && (
-          <div className="flex w-72 flex-col gap-2">
-            <Btn variant="amber" className="py-2.5 text-base" onClick={() => setPhase('create')} disabled={!c.webgl2}>Новая игра</Btn>
-            <Btn className="py-2.5" onClick={() => setView('load')} disabled={!c.webgl2}>Продолжить</Btn>
-            <Btn className="py-2.5" onClick={() => setView('settings')}>Настройки</Btn>
-            <Btn className="py-2.5" onClick={() => setView('controls')}>Управление</Btn>
-            <Btn className="py-2.5" onClick={() => setView('about')}>О проекте</Btn>
-            <div className="mt-4 text-center text-[10px] leading-5 text-[#7d8a82]">
-              Рендер: {c.webgl2 ? 'WebGL2 ✓' : 'WebGL2 ✗ (браузер не поддерживается)'} · {c.webgpu ? 'WebGPU обнаружен' : 'WebGPU нет'}<br />
-              Звук: {c.audio ? '✓' : '✗'} · Сохранения (IndexedDB): {c.idb ? '✓' : '✗'} · Режим: полностью офлайн
-            </div>
+      <div className="relative z-10 flex h-full flex-col overflow-y-auto px-[clamp(20px,5.5vw,88px)] py-5">
+        {/* Верхняя строка статуса */}
+        <header className="flex items-center justify-between text-[10px] uppercase tracking-[0.4em] text-[#93a197]">
+          <span className="flex items-center gap-3">
+            <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-[#e3a23c] shadow-[0_0_8px_rgba(227,162,60,0.9)]" />
+            Постцивилизационная RPG
+          </span>
+          <span className="hidden sm:inline">Узел связи · Канал 7</span>
+        </header>
+
+        {/* Титул + меню */}
+        <main className="flex min-h-0 flex-1 flex-col justify-center py-4">
+          <h1
+            className="menu-glow text-[clamp(64px,min(11vw,15vh),132px)] font-black leading-[0.95] tracking-[0.18em] text-[#ece1c8]"
+          >ARCHON</h1>
+          <div className="mt-3 flex items-center gap-3">
+            <span aria-hidden className="h-px w-16 bg-gradient-to-r from-[#e3a23c] to-transparent" />
+            <div className="text-[11px] font-semibold uppercase tracking-[0.32em] text-[#e3a23c]">Мир, который можно зачистить</div>
           </div>
-        )}
-        {view === 'load' && (
-          <Panel title="Загрузка" className="w-[520px] max-w-full" right={<button onClick={() => setView('main')} className="text-[#7d8a82] hover:text-white">✕</button>}>
-            {saves.length === 0 && <div className="py-6 text-center text-sm text-[#7d8a82]">Сохранений пока нет.</div>}
-            <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto">
-              {saves.map((s) => (
-                <div key={s.slot} className="flex items-center justify-between border border-[#2a3630] bg-[#151a17] p-2 text-sm">
-                  <div><div className="text-[#e8dcc4]">{s.slot === 'auto' ? 'Автосохранение' : 'Слот ' + s.slot.replace('slot', '')} — {s.name} (ур. {s.level})</div><div className="text-[11px] text-[#7d8a82]">{new Date(s.ts).toLocaleString()} · {s.area} · {s.playMin} мин.</div></div>
-                  <div className="flex gap-1"><Btn variant="amber" onClick={() => engine.startLoad(s.slot)}>Загрузить</Btn><Btn variant="danger" onClick={async () => { await deleteSave(s.slot); setSaves(await listSaves()); }}>✕</Btn></div>
-                </div>
-              ))}
-            </div>
-          </Panel>
-        )}
-        {view === 'settings' && <div className="w-[620px] max-w-full"><SettingsPanel onClose={() => setView('main')} /></div>}
-        {view === 'controls' && (
-          <Panel title="Управление" className="w-[560px] max-w-full" right={<button onClick={() => setView('main')} className="text-[#7d8a82] hover:text-white">✕</button>}>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
-              {Object.keys(DEFAULT_BINDINGS).map((k) => <div key={k} className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">{BIND_LABELS[k]}</span><span className="text-[#e3a23c]">{DEFAULT_BINDINGS[k].replace('Key', '').replace('Left', '')}</span></div>)}
-              <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Стрельба / бросок</span><span className="text-[#e3a23c]">ЛКМ</span></div>
-              <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Прицеливание</span><span className="text-[#e3a23c]">ПКМ</span></div>
-              <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Быстрые слоты</span><span className="text-[#e3a23c]">1–8</span></div>
-              <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Приседание (запасная)</span><span className="text-[#e3a23c]">X</span></div>
-              <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Геймпад</span><span className="text-[#e3a23c]">поддерживается</span></div>
-            </div>
-            <p className="mt-3 text-[11px] text-[#7d8a82]">Все клавиши переназначаются в Настройках. G — схватить физический объект (вес ограничен Силой), ЛКМ — бросить.</p>
-          </Panel>
-        )}
-        {view === 'about' && (
-          <Panel title="О проекте" className="w-[620px] max-w-full" right={<button onClick={() => setView('main')} className="text-[#7d8a82] hover:text-white">✕</button>}>
-            <div className="space-y-2 text-sm leading-6 text-[#b8c4bc]">
-              <p>ARCHON — научно-фантастическая RPG от первого лица. Мир бесконечен: рельеф, поселения, руины, комплексы и мегаструктуры на горизонте генерируются детерминированно из координат и подгружаются чанками вокруг игрока.</p>
-              <p>Физика — Rapier3D с фиксированным шагом 60 Гц: масса, трение, импульсы, баллистика пуль с гравитацией и сопротивлением воздуха, взрывы, падение, переносимые и разрушаемые объекты.</p>
-              <p>Стартовый регион: посёлок Тихий Шлюз, подстанция Ω-3, развалины склада и скрытое хранилище «Эхо». Квест «Тёмная сеть» решается пятью принципиально разными путями.</p>
-            </div>
-          </Panel>
-        )}
+          <div className="mt-1.5 text-[10px] uppercase tracking-[0.24em] text-[#7d8a82]">Процедурные поселения · пять концовок · честная физика</div>
+
+          {view === 'main' && (
+            <>
+              <nav aria-label="Главное меню" className="mt-8 flex w-[min(330px,88vw)] flex-col gap-2">
+                <MenuBtn num="01" label="Новая игра" primary autoFocus disabled={!c.webgl2} onClick={() => setPhase('create')} />
+                <MenuBtn num="02" label="Продолжить" disabled={!c.webgl2} onClick={() => setView('load')} />
+                <MenuBtn num="03" label="Настройки" onClick={() => setView('settings')} />
+                <MenuBtn num="04" label="Управление" onClick={() => setView('controls')} />
+                <MenuBtn num="05" label="О проекте" onClick={() => setView('about')} />
+              </nav>
+              <div className="mt-5 text-[9px] uppercase tracking-[0.3em] text-[#5d6a61]">16 навыков · 12 перков · 2 фракции · 1 пустошь</div>
+            </>
+          )}
+
+          {view === 'load' && (
+            <Panel title="Загрузка" className="mt-6 w-[min(540px,94vw)] max-h-[46vh] overflow-y-auto" right={<button onClick={() => setView('main')} aria-label="Закрыть" className="text-[#7d8a82] hover:text-white">✕</button>}>
+              {saves.length === 0 && <div className="py-6 text-center text-sm text-[#7d8a82]">Сохранений пока нет. Пустошь ждёт первого захода.</div>}
+              <div className="flex flex-col gap-1.5">
+                {saves.map((s) => (
+                  <div key={s.slot} className="flex items-center justify-between gap-3 border border-[#2a3630] bg-[#151a17] p-2 text-sm">
+                    <div><div className="text-[#e8dcc4]">{s.slot === 'auto' ? 'Автосохранение' : 'Слот ' + s.slot.replace('slot', '')} — {s.name} (ур. {s.level})</div><div className="text-[11px] text-[#7d8a82]">{new Date(s.ts).toLocaleString()} · {s.area} · {s.playMin} мин.</div></div>
+                    <div className="flex shrink-0 gap-1"><Btn variant="amber" onClick={() => engine.startLoad(s.slot)}>Загрузить</Btn><Btn variant="danger" aria-label="Удалить сохранение" onClick={async () => { await deleteSave(s.slot); setSaves(await listSaves()); }}>✕</Btn></div>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+          {view === 'settings' && <div className="mt-6 w-[min(640px,94vw)] max-h-[62vh] overflow-y-auto"><SettingsPanel onClose={() => setView('main')} /></div>}
+          {view === 'controls' && (
+            <Panel title="Управление" className="mt-6 w-[min(560px,94vw)] max-h-[52vh] overflow-y-auto" right={<button onClick={() => setView('main')} aria-label="Закрыть" className="text-[#7d8a82] hover:text-white">✕</button>}>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
+                {Object.keys(DEFAULT_BINDINGS).map((k) => <div key={k} className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">{BIND_LABELS[k]}</span><span className="text-[#e3a23c]">{DEFAULT_BINDINGS[k].replace('Key', '').replace('Left', '')}</span></div>)}
+                <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Стрельба / бросок</span><span className="text-[#e3a23c]">ЛКМ</span></div>
+                <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Прицеливание</span><span className="text-[#e3a23c]">ПКМ</span></div>
+                <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Быстрые слоты</span><span className="text-[#e3a23c]">1–8</span></div>
+                <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Приседание (запасная)</span><span className="text-[#e3a23c]">X</span></div>
+                <div className="flex justify-between border-b border-[#1d2420] py-0.5"><span className="text-[#9fb0a6]">Геймпад</span><span className="text-[#e3a23c]">поддерживается</span></div>
+              </div>
+              <p className="mt-3 text-[11px] text-[#7d8a82]">Все клавиши переназначаются в Настройках. G — схватить физический объект (вес ограничен Силой), ЛКМ — бросить.</p>
+            </Panel>
+          )}
+          {view === 'about' && (
+            <Panel title="О проекте" className="mt-6 w-[min(640px,94vw)] max-h-[56vh] overflow-y-auto" right={<button onClick={() => setView('main')} aria-label="Закрыть" className="text-[#7d8a82] hover:text-white">✕</button>}>
+              <div className="space-y-2 text-sm leading-6 text-[#b8c4bc]">
+                <p>ARCHON — научно-фантастическая RPG от первого лица в постапокалиптической пустоши. Мир детерминированно генерируется из координат: поселения пяти архетипов — шахты, блокпосты, фермы, радиостанции и мёртвые узлы — плюс руины и мегаструктуры-ориентиры на горизонте.</p>
+                <p>Физика — Rapier3D с фиксированным шагом 60 Гц: масса, трение, импульсы, баллистика пуль с гравитацией и сопротивлением воздуха, взрывы, переносимые и разрушаемые объекты.</p>
+                <p>Стартовый регион: посёлок Тихий Шлюз, подстанция Ω-3, развалины склада и скрытое хранилище «Эхо». Квест «Тёмная сеть» решается пятью принципиально разными путями, каждая развязка меняет мир.</p>
+                <p>Полный офлайн: сохранения в браузере, переназначение клавиш, геймпад, доступность (тряска камеры, покачивание, reduced-motion).</p>
+              </div>
+            </Panel>
+          )}
+        </main>
+
+        {/* Нижняя строка: честная диагностика вместо декора */}
+        <footer className="flex items-end justify-between gap-4 border-t border-[#2a3630]/60 pt-3 text-[9px] uppercase leading-4 tracking-[0.18em] text-[#6d7a71]">
+          <div className="max-w-[60%]">
+            Рендер WebGL2 {ok(c.webgl2)} · WebGPU {ok(c.webgpu)} · Звук {ok(c.audio)} · Сохранения {ok(c.idb)}<br />
+            Режим: полностью офлайн<span aria-hidden className="menu-caret text-[#e3a23c]">_</span>
+          </div>
+          <div className="hidden text-right sm:block">
+            Rapier3D · шаг 60 Гц<br />Физика считает честно
+          </div>
+        </footer>
       </div>
     </div>
   );

@@ -53,3 +53,41 @@ input[type="range"] { accent-color: var(--amber); }
   @keyframes hitmark { 0%, 100% { transform: translate(-50%, -50%); opacity: 0.9; } }
   @keyframes hitmark-kill { 0%, 100% { transform: translate(-50%, -50%); opacity: 0.9; } }
 }
+
+/* ===== Стартовый экран ===== */
+
+/* Медленный наезд камеры на ключ-арт при открытии меню. */
+@keyframes menu-kenburns {
+  from { transform: scale(1.09) translate(1.6%, 1.2%); filter: brightness(0.72); }
+  to   { transform: scale(1) translate(0, 0);          filter: brightness(1); }
+}
+.menu-art { animation: menu-kenburns 26s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; will-change: transform, filter; }
+
+/* Искры и пыль, поднимаемые ветром с шоссе. */
+@keyframes ember-rise {
+  0%   { transform: translate3d(0, 12vh, 0); opacity: 0; }
+  12%  { opacity: var(--eo, 0.7); }
+  78%  { opacity: var(--eo, 0.7); }
+  100% { transform: translate3d(var(--dx, 24px), -22vh, 0); opacity: 0; }
+}
+.ember { animation: ember-rise var(--dur, 9s) linear infinite; animation-delay: var(--delay, 0s); }
+
+/* Редкое мерцание неоновой подписи — как у старого терминала. */
+@keyframes flicker {
+  0%, 100% { text-shadow: 0 0 34px rgba(227,162,60,0.34), 0 2px 0 rgba(0,0,0,0.6); }
+  38%      { text-shadow: 0 0 34px rgba(227,162,60,0.34), 0 2px 0 rgba(0,0,0,0.6); }
+  39%      { text-shadow: 0 0 10px rgba(227,162,60,0.15), 0 2px 0 rgba(0,0,0,0.6); }
+  40%      { text-shadow: 0 0 38px rgba(227,162,60,0.4),  0 2px 0 rgba(0,0,0,0.6); }
+  61%      { text-shadow: 0 0 34px rgba(227,162,60,0.34), 0 2px 0 rgba(0,0,0,0.6); }
+  62%      { text-shadow: 0 0 6px  rgba(227,162,60,0.1),  0 2px 0 rgba(0,0,0,0.6); }
+  63.5%    { text-shadow: 0 0 36px rgba(227,162,60,0.38), 0 2px 0 rgba(0,0,0,0.6); }
+}
+.menu-glow { animation: flicker 8s linear infinite; }
+
+/* Мигание курсора в строке состояния. */
+@keyframes caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+.menu-caret { animation: caret 1.15s steps(1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-art, .ember, .menu-glow, .menu-caret { animation: none !important; }
+}
