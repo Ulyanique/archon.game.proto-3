@@ -68,11 +68,11 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
 const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9) => applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str);
 
 export const mats = {
-  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.11, 1),
-  concrete: std(0x8a8c88, 0.95, 0.02),
-  concreteDark: std(0x4d504f, 0.92, 0.04),
+  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.11, 1.25),
+  concrete: std(0x8a8c88, 0.95, 0.02, 0.25, 1.2),
+  concreteDark: std(0x4d504f, 0.92, 0.04, 0.25, 1.2),
   metal: std(0x3c4146, 0.5, 0.75, 0.4),
-  rust: std(0x7a4a30, 0.9, 0.4, 0.3),
+  rust: std(0x7a4a30, 0.9, 0.4, 0.3, 1.1),
   amber: std(0xb5762a, 0.7, 0.3, 0.3),
   green: std(0x4a5c4c, 0.8, 0.2, 0.3),
   wood: std(0x6b5238, 0.9, 0, 0.5),
@@ -90,11 +90,46 @@ export const mats = {
   red: new THREE.MeshBasicMaterial({ color: 0xff2a1a }),
   explosive: std(0x9a2a1c, 0.6, 0.4, 0.5, 0.5),
   door: std(0x555a50, 0.6, 0.6, 0.35),
-  panel: std(0x7f8280, 0.95, 0.02, 0.25, 0.5),
+  panel: std(0x7f8280, 0.95, 0.02, 0.25, 0.8),
 };
+
+// ---------- Световые пятна под лампами ----------
+// Лениво: canvas недоступен при импорте в Node-тестах.
+let glowTex: THREE.CanvasTexture | null = null;
+function radialGlowTexture(): THREE.CanvasTexture {
+  if (glowTex) return glowTex;
+  const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
+  const g2d = c.getContext('2d')!;
+  const grad = g2d.createRadialGradient(N / 2, N / 2, 2, N / 2, N / 2, N / 2);
+  grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.32)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g2d.fillStyle = grad; g2d.fillRect(0, 0, N, N);
+  glowTex = new THREE.CanvasTexture(c);
+  return glowTex;
+}
+const glowMats: Partial<Record<'on' | 'emerg', THREE.MeshBasicMaterial>> = {};
+export function glowMaterial(kind: 'on' | 'emerg'): THREE.MeshBasicMaterial {
+  let m = glowMats[kind];
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({
+      map: radialGlowTexture(),
+      color: kind === 'on' ? 0xffc878 : 0xff3524,
+      transparent: true,
+      opacity: kind === 'on' ? 0.42 : 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    glowMats[kind] = m;
+  }
+  return m;
+}
 
 export const geo = {
   box: new THREE.BoxGeometry(1, 1, 1),
+  winPlane: new THREE.PlaneGeometry(0.92, 1.12),
+  glowPlane: new THREE.PlaneGeometry(1, 1),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 14),
   cyl8: new THREE.CylinderGeometry(1, 1, 1, 8),
   sph: new THREE.SphereGeometry(1, 14, 10),
@@ -122,7 +157,7 @@ export function makeSky() {
         vec3 c = mix(uHor, uTop, pow(t, 0.55));
         if (vDir.y < 0.0) c = mix(uHor, uHor * 0.6, clamp(-vDir.y * 4.0, 0.0, 1.0));
         float s = max(dot(normalize(vDir), normalize(uSun)), 0.0);
-        c += uSunCol * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.35 + pow(s, 3.0) * 0.12);
+        c += uSunCol * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.35 + pow(s, 3.0) * 0.2);
         vec3 sp = floor(normalize(vDir) * 260.0);
         float st = step(0.9965, h(sp)) * uNight * smoothstep(0.02, 0.3, vDir.y);
         c += vec3(st);
@@ -250,11 +285,16 @@ export function skyAt(hour: number) {
   const t = (hour - a.h) / (b.h - a.h);
   const mix = (ca: number, cb: number) => new THREE.Color().copy(_a.set(ca)).lerp(_b.set(cb), t);
   const th = ((hour - 6) / 12) * Math.PI;
+  const sunEl = Math.sin(th); // высота солнца: >0 днём, <0 ночью
   const sunDir = new THREE.Vector3(Math.cos(th) * 0.85, Math.sin(th), 0.45).normalize();
-  const night = Math.sin(th) < 0.02;
+  // Звёзды включаем по реальной высоте солнца, а не по таблице KEYS:
+  // сырая смесь давала uNight ≈ 0.05 в 16:00, и точки были видны днём.
+  // Полумрак начинается только с уходом солнца за горизонт (elev < -0.02 рад).
+  const night = Math.min(1, Math.max(0, (-0.02 - sunEl) / 0.14));
+  const belowHorizon = sunEl < 0.02;
   return {
     top: mix(a.top, b.top), hor: mix(a.hor, b.hor), sun: mix(a.sun, b.sun), sunI: a.sunI + (b.sunI - a.sunI) * t,
-    hs: mix(a.hs, b.hs), hg: mix(a.hg, b.hg), hi: a.hi + (b.hi - a.hi) * t, night: a.night + (b.night - a.night) * t,
-    lightDir: night ? sunDir.clone().multiplyScalar(-1).setY(Math.abs(sunDir.y) + 0.5).normalize() : sunDir, sunDir,
+    hs: mix(a.hs, b.hs), hg: mix(a.hg, b.hg), hi: a.hi + (b.hi - a.hi) * t, night,
+    lightDir: belowHorizon ? sunDir.clone().multiplyScalar(-1).setY(Math.abs(sunDir.y) + 0.5).normalize() : sunDir, sunDir,
   };
 }

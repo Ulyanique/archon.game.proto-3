@@ -9,7 +9,7 @@ import { Actor } from './actor';
 import { Prop } from './entities';
 import { Combat } from './combat';
 import { AudioManager } from './audio';
-import { makeSky, Particles, skyAt, shared, mats } from './gfx';
+import { makeSky, Particles, skyAt, shared, mats, glowMaterial } from './gfx';
 import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
 import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
 import { newRecoil, addRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
@@ -1076,6 +1076,7 @@ export class Engine {
       for (const l of ctx.lamps) {
         let mode = cache.get(l.area); if (!mode) { mode = this.lampMode(l.area); cache.set(l.area, mode); }
         l.bulb.material = mode === 'on' ? mats.lampOn : mode === 'emerg' ? mats.lampEmerg : mats.lampOff;
+        if (l.glow) { l.glow.visible = mode !== 'off'; if (mode !== 'off') l.glow.material = glowMaterial(mode === 'on' ? 'on' : 'emerg'); }
         if (mode === 'off') continue;
         const d = l.pos.distanceToSquared(cam);
         if (d < 55 * 55) cands.push({ l, d, mode });

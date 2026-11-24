@@ -2,16 +2,20 @@ import * as THREE from 'three';
 import { RAPIER } from './physics';
 import { ctx } from './ctx';
 import { CHUNK, SEG, chunkSpec, chunkHeightGrid, heightAt, areasNear, landmarkAt, LCELL, type ChunkSpec, type BuildingSpec, type Side, type ExtraSpec, type Area } from './terrain';
-import { mats, geo, box, buildLandmark } from './gfx';
+import { mats, geo, box, buildLandmark, glowMaterial } from './gfx';
+import { windowPlacements, type WindowSpec } from './facade';
 import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
 import { noise2, fbm, smoothstep, hash2 } from './noise';
 
-export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Mesh; kind: 'post' | 'ceil'; chunk: string }
+export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Mesh; kind: 'post' | 'ceil'; chunk: string; glow?: THREE.Mesh }
 interface SBox { x: number; y: number; z: number; sx: number; sy: number; sz: number; mat: THREE.Material }
 
+const winDarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.45 });
+const winLitMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+const _cWin = new THREE.Color();
 const WALL_MAT: Record<string, THREE.Material> = {
   hall: mats.concrete, shop: mats.rust, workshop: mats.concreteDark, house: mats.panel, clinic: mats.green, storage: mats.metal, bunker: mats.concreteDark, ruin: mats.concrete, vault: mats.concrete,
 };
@@ -45,7 +49,7 @@ export class Chunk {
   boxes: SBox[] = []; terrainVerts!: Float32Array; terrainIdx!: Uint32Array;
   phys: { body: RAPIER.RigidBody } | null = null;
   props: Prop[] = []; actors: Actor[] = []; doors: Door[] = []; inter: Interactable[] = []; ents: THREE.Object3D[] = []; lamps: Lamp[] = [];
-  areas: Area[];
+  areas: Area[]; winDark: WindowSpec[] = []; winLit: WindowSpec[] = []; winMeshes: THREE.InstancedMesh[] = [];
   constructor(public cx: number, public cz: number) {
     this.key = cx + ',' + cz;
     this.spec = chunkSpec(cx, cz);
@@ -135,12 +139,19 @@ export class Chunk {
       this.boxes.push(...boxes);
       const floor = box(mats.concreteDark, b.w - 0.2, 0.04, b.d - 0.2, b.x - this.cx * CHUNK, y + 0.03, b.z - this.cz * CHUNK);
       floor.castShadow = false; this.group.add(floor);
+      // окна: фасад без проёмов читается как картон — расчёт чистый, крепление инстансами
+      const bArea = this.areaOf(b);
+      for (const w of windowPlacements(b, y, bArea?.powered ?? true)) (w.lit ? this.winLit : this.winDark).push(w);
       // потолочная лампа
       if (b.kind !== 'ruin') {
-        const area = this.areaOf(b);
+        const area = bArea;
         const bulb = box(mats.lampOff, 1.2, 0.08, 0.5, b.x - this.cx * CHUNK, y + b.h - 0.12, b.z - this.cz * CHUNK);
         bulb.castShadow = false; this.group.add(bulb);
-        this.lamps.push({ area: area?.id ?? '', pos: new THREE.Vector3(b.x, y + b.h - 0.6, b.z), bulb, kind: 'ceil', chunk: this.key });
+        const glow = new THREE.Mesh(geo.glowPlane, glowMaterial('emerg'));
+        glow.rotation.x = -Math.PI / 2; glow.scale.setScalar(3.1);
+        glow.position.set(b.x - this.cx * CHUNK, y + 0.09, b.z - this.cz * CHUNK);
+        this.group.add(glow);
+        this.lamps.push({ area: area?.id ?? '', pos: new THREE.Vector3(b.x, y + b.h - 0.6, b.z), bulb, kind: 'ceil', chunk: this.key, glow });
       }
     }
     for (const l of this.spec.lamps) {
@@ -150,9 +161,35 @@ export class Chunk {
       const bulb = box(mats.lampOff, 0.4, 0.12, 0.4, 0.8, 4.45, 0); bulb.castShadow = false; g.add(bulb);
       this.group.add(g);
       const a = this.areas.find((ar) => ar.lamps.includes(l));
-      this.lamps.push({ area: a?.id ?? '', pos: new THREE.Vector3(l.x + 0.8, y + 4.2, l.z), bulb, kind: 'post', chunk: this.key });
+      const glow = new THREE.Mesh(geo.glowPlane, glowMaterial('emerg'));
+      glow.rotation.x = -Math.PI / 2; glow.scale.setScalar(6.4);
+      glow.position.set(l.x + 0.8 - this.cx * CHUNK, y + 0.07, l.z - this.cz * CHUNK);
+      this.group.add(glow);
+      this.lamps.push({ area: a?.id ?? '', pos: new THREE.Vector3(l.x + 0.8, y + 4.2, l.z), bulb, kind: 'post', chunk: this.key, glow });
     }
     ctx.lamps.push(...this.lamps);
+    this.finalizeWindows();
+  }
+
+  finalizeWindows() {
+    const one = new THREE.Vector3(1, 1, 1);
+    const mk = (list: WindowSpec[], mat: THREE.Material, color: (w: WindowSpec) => THREE.Color) => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(geo.winPlane, mat, list.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      list.forEach((w, i) => {
+        e.set(0, w.ry, 0); q.setFromEuler(e);
+        m4.compose(new THREE.Vector3(w.x - this.cx * CHUNK, w.y, w.z - this.cz * CHUNK), q, one);
+        im.setMatrixAt(i, m4);
+        im.setColorAt(i, color(w));
+      });
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.castShadow = false; im.receiveShadow = false; im.frustumCulled = false;
+      this.group.add(im);
+      this.winMeshes.push(im);
+    };
+    mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.13, 0.035 + w.shade * 0.05));
+    mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.085, 0.9, 0.42 + w.shade * 0.17));
   }
 
   // ---------- ФИЗИЧЕСКАЯ СТАДИЯ ----------
@@ -373,6 +410,8 @@ export class Chunk {
     this.disablePhysics();
     ctx.scene.remove(this.group);
     this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry && m.geometry !== geo.box && !Object.values(geo).includes(m.geometry as any)) m.geometry.dispose(); });
+    for (const m of this.winMeshes) m.dispose();
+    this.winMeshes = [];
     for (const l of this.lamps) { const i = ctx.lamps.indexOf(l); if (i >= 0) ctx.lamps.splice(i, 1); }
   }
 }

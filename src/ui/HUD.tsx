@@ -16,7 +16,7 @@ function Compass() {
   const heading = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
   const pos = (b: number) => { let d = ((b - heading + 540) % 360) - 180; return d; };
   const ticks: { b: number; l: string }[] = [];
-  for (let b = 0; b < 360; b += 15) ticks.push({ b, l: b % 90 === 0 ? ['С', 'В', 'Ю', 'З'][b / 90] : b % 45 === 0 ? String(b) : '' });
+  for (let b = 0; b < 360; b += 15) ticks.push({ b, l: b % 90 === 0 ? ['С', 'В', 'Ю', 'З'][b / 90] : '' });
   const x = (d: number) => `${50 + (d / 130) * 100}%`;
   return (
     <div className="pointer-events-none absolute left-1/2 top-3 h-8 w-[420px] max-w-[50vw] -translate-x-1/2 overflow-hidden border-y border-[#2a3630] bg-black/40 text-[11px]">
@@ -158,8 +158,7 @@ export function HUD() {
       {/* верх-право: миникарта */}
       <div className="absolute right-4 top-3 flex flex-col items-end gap-1">
         {s.minimap && <Minimap />}
-        <div className="text-[10px] text-[#5a6a60]">{hud.fps} FPS · чанков {hud.chunks} · тел {hud.bodies}</div>
-        <div className="text-[10px] text-[#5a6a60]">X {Math.round(hud.px)} Z {Math.round(hud.pz)}</div>
+        <div className="text-[9px] text-[#46524a]">{hud.fps} FPS · X {Math.round(hud.px)} Z {Math.round(hud.pz)}</div>
       </div>
 
       {/* уведомления */}
