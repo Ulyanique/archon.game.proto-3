@@ -11,6 +11,15 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  server: {
+    host: "0.0.0.0",
+    // dev-превью открывается через прокси-хост *.e2b.app, иначе Vite отвечает 403
+    allowedHosts: [".e2b.app", "localhost", "127.0.0.1"],
+  },
+  preview: {
+    host: "0.0.0.0",
+    allowedHosts: [".e2b.app", "localhost", "127.0.0.1"],
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

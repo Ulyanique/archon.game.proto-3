@@ -77,7 +77,14 @@ export class Engine {
     window.addEventListener('mousemove', (e) => this.onMove(e));
     window.addEventListener('wheel', (e) => this.onWheel(e), { passive: true });
     window.addEventListener('contextmenu', (e) => { if (useGame.getState().phase === 'playing') e.preventDefault(); });
-    window.addEventListener('beforeunload', (ev) => { if (useGame.getState().phase === 'playing' && this.alive) { ev.preventDefault(); ev.returnValue = ''; } });
+    // Предупреждение о закрытии вкладки: только при активной игре, включённом автозахвате
+    // и если игрок сам не отключил его в настройках (иначе браузер «не отпускает» страницу).
+    window.addEventListener('beforeunload', (ev) => {
+      const st = useGame.getState();
+      if (st.phase === 'playing' && this.alive && st.settings.autosave && this.playTime > 60) {
+        ev.preventDefault(); ev.returnValue = '';
+      }
+    });
     window.addEventListener('blur', () => { this.keys.clear(); this.fireHeld = false; this.aim = false; });
     document.addEventListener('pointerlockchange', () => this.onLockChange());
     document.addEventListener('visibilitychange', () => { if (document.hidden && useGame.getState().phase === 'playing' && this.alive && useGame.getState().settings.autosave) this.save('auto'); });
@@ -941,7 +948,12 @@ export class Engine {
     this.mgr.update(cam.position.x, cam.position.z, 1);
     // HUD, сенсоры
     this.senseT -= real;
-    if (this.senseT <= 0) { this.senseT = 0.12; this.target = this.findTarget(); this.updateThreatAndArea(G); }
+    if (this.senseT <= 0) {
+      this.senseT = 0.12; this.target = this.findTarget(); this.updateThreatAndArea(G);
+      // индикатор скрытности: если никто рядом не публиковал осведомлённость — плавно гасим
+      const aw = ctx.awareness ?? 0;
+      ctx.awareness = aw > 0.02 ? aw * 0.75 : 0;
+    }
     this.hudT2 += real;
     if (this.hudT2 > 0.1) { this.hudT2 = 0; this.publishHud(G); }
     // аудио
@@ -1040,7 +1052,9 @@ export class Engine {
         if (a.dead || a.faction !== 'hostile') continue;
         const c = a.chestPos(); const d = c.distanceTo(this.camera.position); if (d > 70) continue;
         const p = c.clone().project(this.camera); if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
-        targets.push({ x: (p.x * 0.5 + 0.5) * 100, y: (-p.y * 0.5 + 0.5) * 100, name: a.name, hp: a.hp / a.maxHp, chance: Math.max(2, Math.min(98, Math.round(100 * Math.min(1, 0.32 / (d * Math.tan(spread) + 0.12))))) });
+        // цель пересчитывается 10 раз/с — переиспользуем объект, чтобы не мусорить в GC
+        const hitChance = Math.round(100 * Math.min(1, 0.32 / (d * Math.tan(spread) + 0.12)));
+        targets.push({ x: (p.x * 0.5 + 0.5) * 100, y: (-p.y * 0.5 + 0.5) * 100, name: a.name, hp: a.hp / a.maxHp, chance: Math.max(2, Math.min(98, hitChance)) });
       }
     }
     const markers: any[] = [];
@@ -1059,9 +1073,9 @@ export class Engine {
       px: this.curP.x, pz: this.curP.z, py: this.curP.y, tactical: this.tact.on, ap: Math.round(this.tact.ap * 10) / 10, maxAp: this.tact.maxAp, phase: this.tact.phase,
       targets, locked: this.locked, reloading: this.reloadT > 0, flash: this.flashOn, area: this.areaName, markers, enemies, fps: this.fpsShown, chunks: this.mgr.count,
       bodies: this.physics.world.bodies.len(), held: this.heldProp ? 'объект' : null, speed: this.speedNow,
+      stamina: this.stamina, awareness: ctx.awareness ?? 0,
       hitMark: Math.max(0, useHud.getState().hitMark - 1),
     });
-    useGame.setState({ stamina: this.stamina });
   }
 }
 

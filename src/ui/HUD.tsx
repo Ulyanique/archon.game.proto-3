@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useGame, useHud } from '@/game/store';
 import { ITEMS } from '@/game/data';
 import { QUESTS } from '@/game/content';
@@ -56,8 +57,20 @@ function Minimap() {
 }
 
 export function HUD() {
-  const hud = useHud();
-  const g = useGame();
+  // Точечные подписки: движок пишет HUD 10 раз в секунду, и при подписке на весь стор
+  // React перерисовывал бы всё дерево HUD на каждое обновление (включая миникарту).
+  const hud = useHud(useShallow((x) => ({
+    yaw: x.yaw, px: x.px, pz: x.pz, tactical: x.tactical, hurt: x.hurt, aim: x.aim, hitMark: x.hitMark,
+    interact: x.interact, threat: x.threat, phase: x.phase, targets: x.targets, held: x.held,
+    mag: x.mag, reserve: x.reserve, weapon: x.weapon, reloading: x.reloading, flash: x.flash,
+    locked: x.locked, contextLost: x.contextLost, area: x.area, fps: x.fps, chunks: x.chunks, bodies: x.bodies,
+    stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp,
+  })));
+  const g = useGame(useShallow((x) => ({
+    hp: x.hp, hunger: x.hunger, thirst: x.thirst, time: x.time, credits: x.credits,
+    equipped: x.equipped, hotbar: x.hotbar, notes: x.notes, settings: x.settings, ui: x.ui, character: x.character,
+    maxHp: x.maxHp, count: x.count, hasPerk: x.hasPerk, quests: x.quests,
+  })));
   const s = g.settings;
   const w = g.equipped.weapon ? ITEMS[g.equipped.weapon] : null;
   const maxHp = g.maxHp();
@@ -109,6 +122,23 @@ export function HUD() {
           {hud.hitMark > 0 && <div className="absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-[#d8452f]" />}
         </div>
       )}
+      {/* индикатор скрытности: враг заметил вас настолько, насколько заполнен глаз */}
+      {!uiOpen && hud.awareness > 0.04 && (
+        <div className="absolute left-1/2 top-[61%] flex -translate-x-1/2 flex-col items-center gap-1">
+          <div className={cn('h-1.5 w-24 border bg-black/70', hud.awareness > 0.85 ? 'border-[#d8452f]' : hud.awareness > 0.5 ? 'border-[#e3a23c]' : 'border-[#5a6a60]')}>
+            <div
+              className="h-full transition-[width] duration-150"
+              style={{
+                width: `${Math.min(100, hud.awareness * 100)}%`,
+                background: hud.awareness > 0.85 ? '#d8452f' : hud.awareness > 0.5 ? '#e3a23c' : '#5fd9a0',
+              }}
+            />
+          </div>
+          <div className={cn('text-[9px] uppercase tracking-[0.25em]', hud.awareness > 0.85 ? 'text-[#d8452f] pulse2' : 'text-[#7d8a82]')}>
+            {hud.awareness > 0.85 ? 'обнаружены' : hud.awareness > 0.5 ? 'подозревают' : 'замечен'}
+          </div>
+        </div>
+      )}
       {hud.interact && !uiOpen && (
         <div className="absolute left-1/2 top-[56%] -translate-x-1/2 border border-[#e3a23c]/50 bg-black/65 px-3 py-1 text-sm text-[#f0b858]">{hud.interact}</div>
       )}
@@ -128,7 +158,7 @@ export function HUD() {
       {/* низ-лево: состояние */}
       <div className="absolute bottom-4 left-4 w-60 space-y-1.5">
         <Bar value={g.hp} max={maxHp} color={lowHp ? '#d8452f' : '#5fd9a0'} label="Здоровье" h={10} />
-        <Bar value={g.stamina} max={100} color="#e3a23c" label="Выносливость" h={6} />
+        <Bar value={hud.stamina} max={100} color="#e3a23c" label="Выносливость" h={6} />
         {(g.hunger > 40 || g.thirst > 40) && <div className="flex gap-2 text-[10px]"><span className="text-[#e3a23c]">Голод {Math.round(g.hunger)}%</span><span className="text-[#6ab0ff]">Жажда {Math.round(g.thirst)}%</span></div>}
         {hud.held && <div className="text-[10px] text-[#e3a23c]">Удерживаете физический объект</div>}
       </div>

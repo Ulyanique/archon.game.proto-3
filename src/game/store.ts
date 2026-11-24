@@ -131,7 +131,8 @@ export const useGame = create<Game>((set, get) => ({
     f.equipped = { weapon: c.archetype === 'soldier' ? 'carbine_bee' : 'pistol_r9', armor: 'jacket' };
     f.hotbar = [f.equipped.weapon, 'wrench', 'grenade', 'bandage', null, null, null, null];
     f.mags = { pistol_r9: 12, carbine_bee: 30 };
-    f.hp = 80 + c.special.END * 10 + (c.perks.includes('survivor') ? 20 : 0);
+    // стартовое здоровье = максимум на 1 уровне (80 + END*10 + level*5)
+    f.hp = 80 + c.special.END * 10 + 5 + (c.perks.includes('survivor') ? 20 : 0);
     set({ ...f, notes: [], ui: { ...emptyUi }, companionPresent: false });
   },
   restore: (s) => set({ ...s, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
@@ -206,6 +207,7 @@ export const useGame = create<Game>((set, get) => ({
   },
   giveXp: (n, why) => {
     const s = get(); const c = { ...s.character };
+    const lvlBefore = c.level;
     c.xp += n;
     let lvl = false;
     while (c.level < MAX_LEVEL && c.xp >= xpForLevel(c.level)) {
@@ -215,7 +217,12 @@ export const useGame = create<Game>((set, get) => ({
     }
     set({ character: c });
     s.notify(`+${n} опыта${why ? ' — ' + why : ''}`, 'xp');
-    if (lvl) { s.notify(`Новый уровень: ${c.level}! Очки навыков: ${c.skillPoints}`, 'good'); set({ hp: Math.max(get().hp, get().hp) }); }
+    if (lvl) {
+      // +5 к максимуму здоровья за каждый новый уровень, к текущему здоровью тоже
+      const gained = 5 * (c.level - lvlBefore);
+      set({ hp: Math.min(get().maxHp(), get().hp + gained) });
+      s.notify(`Новый уровень: ${c.level}! Очки навыков: ${c.skillPoints} · +${gained} к максимуму здоровья`, 'good');
+    }
   },
   spendSkill: (k) => {
     const s = get(); const c = { ...s.character, invested: { ...s.character.invested } };
@@ -322,11 +329,12 @@ interface Hud {
   yaw: number; px: number; pz: number; py: number; tactical: boolean; ap: number; maxAp: number; phase: 'player' | 'enemy';
   targets: HudTarget[]; locked: boolean; hitMark: number; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
   enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; held: string | null; speed: number; hurt: number; contextLost: boolean;
+  stamina: number; awareness: number;
 }
 export const useHud = create<Hud>(() => ({
   mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
   maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
-  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false,
+  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0,
 }));
 
 export const isUiOpen = () => {
