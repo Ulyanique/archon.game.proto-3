@@ -1,7 +1,7 @@
 {
   "name": "ARCHON",
   "short_name": "ARCHON",
-  "description": "ARCHON — научно-фантастическая RPG от первого лица с бесконечным миром и честной физикой",
+  "description": "ARCHON — научно-фантастическая RPG от первого лица: процедурные поселения пяти типов, ветвящиеся квесты и честная физика",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
