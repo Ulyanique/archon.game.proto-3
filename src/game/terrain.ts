@@ -343,3 +343,31 @@ export function chunkSpec(cx: number, cz: number): ChunkSpec {
 export function areaById(id: string): Area | undefined {
   return FIXED.find((a) => a.id === id);
 }
+
+/**
+ * Материал пола под точкой — для звука шагов и эффектов.
+ * Внутри поселений и комплексов пол бетонный, в руинах — металл/щебень,
+ * на склонах и в низинах — трава или вода. Стоит дёшево: только сравнение координат.
+ */
+export type Surface = 'concrete' | 'metal' | 'dirt' | 'grass' | 'water';
+export function surfaceAt(x: number, z: number): Surface {
+  const raw = rawHeight(x, z);
+  const h = heightAt(x, z);
+  // вода: низины у базового уровня рельефа
+  if (h < 2.2 && Math.abs(h - raw) < 1.5) return 'water';
+  for (const a of FIXED) {
+    if (Math.hypot(a.x - x, a.z - z) < a.flat) {
+      return a.kind === 'ruin' || a.kind === 'vault' ? 'metal' : 'concrete';
+    }
+  }
+  const i = Math.floor(x / CELL), j = Math.floor(z / CELL);
+  for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+    const a = genArea(i + di, j + dj);
+    if (a && a.kind === 'settlement' && Math.hypot(a.x - x, a.z - z) < a.flat) return 'concrete';
+  }
+  // склоны: крутизна по конечным разностям
+  const d = 1.5;
+  const slope = Math.hypot(heightAt(x + d, z) - heightAt(x - d, z), heightAt(x, z + d) - heightAt(x, z - d)) / (2 * d);
+  if (slope > 0.35) return 'dirt';
+  return 'grass';
+}

@@ -64,7 +64,7 @@ export function HUD() {
     interact: x.interact, threat: x.threat, phase: x.phase, targets: x.targets, held: x.held,
     mag: x.mag, reserve: x.reserve, weapon: x.weapon, reloading: x.reloading, flash: x.flash,
     locked: x.locked, contextLost: x.contextLost, area: x.area, fps: x.fps, chunks: x.chunks, bodies: x.bodies,
-    stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp,
+    stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp, hurtDir: x.hurtDir,
   })));
   const g = useGame(useShallow((x) => ({
     hp: x.hp, hunger: x.hunger, thirst: x.thirst, time: x.time, credits: x.credits,
@@ -84,6 +84,24 @@ export function HUD() {
       <div className="vignette absolute inset-0" />
       {hud.tactical && <div className="tact-tint absolute inset-0" />}
       {hud.hurt > 0 && <div className="hurt-vig absolute inset-0" style={{ opacity: hud.hurt }} />}
+      {/* направление урона: дуга у края экрана, повёрнутая к источнику (0° — спереди) */}
+      {hud.hurt > 0.15 && hud.hurtDir !== null && (
+        <div
+          className="absolute left-1/2 top-1/2 h-0 w-0"
+          style={{ transform: `rotate(${hud.hurtDir}deg)` }}
+        >
+          <div
+            className="absolute -translate-x-1/2 rounded-t-full border-t-2 border-x-2"
+            style={{
+              width: 190,
+              height: 62,
+              top: -Math.max(window.innerWidth, window.innerHeight) * 0.42,
+              borderColor: `rgba(216,69,47,${Math.min(0.95, hud.hurt)})`,
+              filter: 'blur(0.3px)',
+            }}
+          />
+        </div>
+      )}
       {lowHp && <div className="hurt-vig pulse2 absolute inset-0 opacity-40" />}
 
       {s.compass && <Compass />}

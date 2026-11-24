@@ -10,7 +10,7 @@ import { Prop } from './entities';
 import { Combat } from './combat';
 import { AudioManager } from './audio';
 import { makeSky, Particles, skyAt, shared, mats } from './gfx';
-import { heightAt, areasNear, type Area } from './terrain';
+import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
 import { getDialogue, RADIO_LINES } from './content';
@@ -46,6 +46,8 @@ export class Engine {
   // мир
   clock = 0; hudT = 0; senseT = 0; threat = 0; threatSmooth = 0; areaName = ''; curArea: Area | null = null; loose = 0; fpsAcc = 0; fpsN = 0; fpsShown = 0;
   autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; contextLost = false; shakeV = V();
+  /** микро-замедление времени на попадании: главный источник «дорогого» ощущения стрельбы */
+  hitStop = 0;
 
   constructor() {
     bus.on('door:unlock', (id: string) => { const d = ctx.doors.get(id); if (d) { d.unlock(); d.toggle(true); } });
@@ -327,6 +329,8 @@ export class Engine {
   // ======================= ГЛАВНЫЙ ЦИКЛ =======================
   timeScale(): number {
     if (isUiOpen() || !this.alive) return 0;
+    // хитстоп: короткое почти-замирание, чтобы попадание «читалось» телом, а не только цифрой
+    if (this.hitStop > 0) return 0.12;
     if (!this.tact.on) return 1;
     if (this.tact.phase === 'enemy') return 1;
     return this.tact.act > 0 || !this.grounded || (this.moveIntent && this.tact.ap > 0) ? 1 : 0;
@@ -348,6 +352,7 @@ export class Engine {
     const pad = this.pollPad(real);
     const ts = this.timeScale();
     const dt = real * ts;
+    if (this.hitStop > 0) this.hitStop = Math.max(0, this.hitStop - real);
     // тактика: таймеры реального времени
     if (this.tact.on) {
       if (this.tact.act > 0) this.tact.act -= real;
@@ -492,7 +497,14 @@ export class Engine {
     this.speedNow = hs;
     if (this.tact.on && this.tact.phase === 'player' && this.grounded) this.tact.ap = Math.max(0, this.tact.ap - hs * h * 0.5);
     if (this.sprinting) this.stamina = Math.max(0, this.stamina - 15 * h); else this.stamina = Math.min(100, this.stamina + (12 + G.character.special.END) * h * (hs < 0.5 ? 1.4 : 1));
-    if (this.grounded && hs > 1) { this.stepDist += hs * h; if (this.stepDist > (this.sprinting ? 2.2 : 1.7)) { this.stepDist = 0; this.audio.step(hs, this.crouched); ctx.noise?.(this.curP, this.sprinting ? 22 : this.crouched ? 3 : 9); } }
+    if (this.grounded && hs > 1) {
+      this.stepDist += hs * h;
+      if (this.stepDist > (this.sprinting ? 2.2 : 1.7)) {
+        this.stepDist = 0;
+        this.audio.step(hs, this.crouched, this.surface());
+        ctx.noise?.(this.curP, this.sprinting ? 22 : this.crouched ? 3 : 9);
+      }
+    }
     // публичный прокси для ИИ
     const p = ctx.player;
     p.alive = this.alive; p.crouch = this.crouched; p.sprint = this.sprinting; p.speed = hs; p.stealth = G.skill('stealth'); p.flashlight = this.flashOn; p.pos = this.curP;
@@ -861,6 +873,25 @@ export class Engine {
     ctx.props.set(p.id, p);
   }
 
+  /**
+   * Хитстоп на попадании. Замедление пропорционально значимости события:
+   * обычное попадание почти не заметно, попадание в голову и убийство — заметно.
+   * В тактическом режиме хитстоп выключен: он ломает пошаговый ритм.
+   */
+  /** Материал пола кэшируется по клетке 2 м: surfaceAt дешевле считать не каждый шаг. */
+  surfaceCacheKey = ''; surfaceCacheVal: Surface = 'dirt';
+  surface(): Surface {
+    const key = (Math.round(this.curP.x / 2) | 0) + ':' + (Math.round(this.curP.z / 2) | 0);
+    if (key !== this.surfaceCacheKey) { this.surfaceCacheKey = key; this.surfaceCacheVal = surfaceAt(this.curP.x, this.curP.z); }
+    return this.surfaceCacheVal;
+  }
+
+  hitStopFor(kind: 'body' | 'head' | 'kill' | 'explosion') {
+    if (this.tact.on) return;
+    const dur = kind === 'kill' ? 0.09 : kind === 'head' ? 0.06 : kind === 'explosion' ? 0.12 : 0.028;
+    this.hitStop = Math.max(this.hitStop, dur);
+  }
+
   damagePlayer(amount: number, src: string, from?: THREE.Vector3) {
     if (!this.alive || amount <= 0) return;
     const G = useGame.getState();
@@ -868,9 +899,16 @@ export class Engine {
     const dmg = src === 'fall' || src === 'shock' ? amount : amount * (1 - armor);
     G.setHp(G.hp - dmg);
     this.hurtT = 1; this.shakeV.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0);
-    useHud.setState({ hurt: Math.min(1, dmg / 30 + 0.3) });
+    // направление урона в системе координат взгляда: 0° — спереди, 90° — справа, ±180° — сзади
+    let dmgDir: number | null = null;
+    if (from) {
+      const dx = from.x - this.camera.position.x, dz = from.z - this.camera.position.z;
+      const fwdX = -Math.sin(this.yaw), fwdZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw), rightZ = -Math.sin(this.yaw);
+      dmgDir = (Math.atan2(dx * rightX + dz * rightZ, dx * fwdX + dz * fwdZ) * 180) / Math.PI;
+    }
+    useHud.setState({ hurt: Math.min(1, dmg / 30 + 0.3), hurtDir: dmgDir });
     this.audio.hurt();
-    void from;
     if (useGame.getState().hp <= 0) this.die();
   }
   die() {

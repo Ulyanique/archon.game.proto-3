@@ -194,9 +194,16 @@ export class Actor {
     if (part === 'legs') this.legT = 10;
     const pos = this.chestPos();
     ctx.fx.emit(pos, this.st.machine ? 0xffaa44 : 0xaa1818, this.st.machine ? 10 : 8, 3.5, 0.5, 9, dir);
-    ctx.audio?.hit(pos, this.st.machine);
+    if (src === 'player' && ctx.audio?.impact) {
+      // звук попадания по материалу цели: попадание в голову, по броне, по машине, по мясу
+      const resist = this.st.resist;
+      ctx.audio.impact(part === 'head' ? 'headshot' : this.st.machine ? 'metal' : resist > 0.25 ? 'armor' : 'flesh');
+    } else {
+      ctx.audio?.hit(pos, this.st.machine);
+    }
     if (src === 'player') {
       ctx.hitMark?.(part === 'head' || dealt > 60);
+      ctx.engine?.hitStopFor?.(this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : 'body');
       if (this.faction === 'friendly') ctx.onCrime?.(this, this.hp <= 0);
       if (this.st.machine) this.provoked = true;
     }
