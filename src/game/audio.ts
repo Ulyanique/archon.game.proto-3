@@ -199,5 +199,7 @@ export class AudioManager {
   click() { if (!this.ready) return; this.burst(this.sfxG, this.ac.currentTime, 0.03, 4000, 3000, 2, 0.2, 'bandpass'); }
   ui(kind: 'good' | 'bad' | 'tick' = 'tick') { if (!this.ready) return; const t = this.ac.currentTime; if (kind === 'good') { this.tone(this.sfxG, t, 520, 780, 0.15, 0.12); } else if (kind === 'bad') { this.tone(this.sfxG, t, 200, 120, 0.25, 0.15, 'square'); } else this.tone(this.sfxG, t, 900, 700, 0.04, 0.06); }
   hurt() { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.25, 600, 120, 0.8, 0.5); this.tone(this.sfxG, t, 100, 50, 0.3, 0.4); }
+  /** Щелчок счётчика Гейгера: короткий треск в полосе 2–3 кГц. */
+  geiger(vol = 0.6) { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.018, 2600 + Math.random() * 800, 1500, 7, vol * 0.5, 'bandpass'); }
   dispose() { if (this.timer) clearInterval(this.timer); this.ac?.close(); }
 }

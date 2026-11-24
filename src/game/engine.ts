@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Physics, RAPIER } from './physics';
 import { ctx, newWorldState } from './ctx';
+import { exposurePerSecond, sicknessDamage, nearestZone, RAD_SICK_AT, RAD_CRITICAL_AT } from './radiation';
+import { wearPerShot, dmgFactor, jamChance } from './durability';
 import { useGame, useHud, isUiOpen, type Character } from './store';
 import { ITEMS, type WeaponStats } from './data';
 import { ChunkManager } from './world';
@@ -50,7 +52,7 @@ export class Engine {
   tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0 };
   // мир
   clock = 0; hudT = 0; senseT = 0; threat = 0; threatSmooth = 0; areaName = ''; curArea: Area | null = null; loose = 0; fpsAcc = 0; fpsN = 0; fpsShown = 0;
-  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; contextLost = false; shakeV = V();
+  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; contextLost = false; shakeV = V();
   /** микро-замедление времени на попадании: главный источник «дорогого» ощущения стрельбы */
   hitStop = 0;
 
@@ -420,6 +422,30 @@ export class Engine {
       else if (hp < G.maxHp() && hunger < 70 && thirst < 70) hp = Math.min(G.maxHp(), hp + 0.03);
       useGame.setState({ time: (G.time + 1 / 3) % 1440, hunger, thirst, hp });
       if (hp <= 0 && this.alive) this.die();
+      // ---- радиация: дозиметр, заражение, лучевая болезнь ----
+      const suitOn = G.equipped.armor === 'techsuit';
+      const radRate = exposurePerSecond(this.curP.x, this.curP.z, { hasTechsuit: suitOn, survival: G.skill('survival') });
+      useHud.setState({ radRate });
+      if (radRate > 0.004) {
+        G.addRad(radRate); // тик ровно 1 Гц — прирост в рентгенах в секунду
+        if (Math.random() < 0.3 + radRate * 0.4) this.audio.geiger(Math.min(1, 0.4 + radRate * 0.2));
+      }
+      // свежий снапшот: G выше — срез на начало кадра, после addRad устарел
+      const G2 = useGame.getState();
+      if (radRate > 0.004 && !G2.flag('radWarned')) {
+        G2.setFlag('radWarned', true);
+        const zn = nearestZone(this.curP.x, this.curP.z);
+        G2.notify(suitOn
+          ? `Фон держит технокостюм (${zn?.name ?? 'неизвестная зона'}).`
+          : `Счётчик Гейгера трещит! Источник: ${zn?.name ?? 'неизвестно'}. Нужен технокостюм или быстрый уход.`, 'bad');
+      }
+      const radNow = G2.rad;
+      if (radNow >= RAD_SICK_AT) {
+        this.radHurtT -= 1;
+        if (this.radHurtT <= 0) { this.damagePlayer(sicknessDamage(radNow), 'radiation'); this.radHurtT = 3; }
+        if (!G2.flag('radStage55')) { G2.setFlag('radStage55', true); G2.notify('Горечь во рту, тремор пальцев. Нужен антирад или медик.', 'bad'); }
+        if (radNow >= RAD_CRITICAL_AT && !G2.flag('radStage85')) { G2.setFlag('radStage85', true); G2.notify('Вас лихорадит и бросает в жар. Это лучевая болезнь — срочно к медицине.', 'bad'); }
+      } else this.radHurtT = 0;
       this.autosaveT += 1;
       if (this.autosaveT > 240 && G.settings.autosave && !this.tact.on && this.threat < 1) { this.autosaveT = 0; this.save('auto'); }
     }
@@ -558,9 +584,12 @@ export class Engine {
     if (wantFire && this.fireT <= 0 && this.swapT <= 0 && this.reloadT <= 0 && !(this.tact.on && this.tact.phase !== 'player')) {
       if (w.kind === 'gun') {
         const mag = id ? G.mags[id] ?? 0 : 0;
-        if (mag <= 0) { this.audio.click(); this.fireT = 0.25; if (G.count(w.ammo) > 0) this.reload(); else if (this.fireClick || !w.auto) G.notify('Нет патронов', 'bad'); }
+        const wear = id ? G.durability[id] ?? 100 : 100;
+        if (wear <= 0) { this.audio.click(); G.notify('Оружие сломано — нужен ремонт на верстаке', 'bad'); this.fireT = 0.5; }
+        else if (wear <= 20 && Math.random() < jamChance(wear)) { this.audio.click(); G.notify('Осечка! Оружие просит ремонта.', 'bad'); this.fireT = 0.8; }
+        else if (mag <= 0) { this.audio.click(); this.fireT = 0.25; if (G.count(w.ammo) > 0) this.reload(); else if (this.fireClick || !w.auto) G.notify('Нет патронов', 'bad'); }
         else if (this.tactCost(w.ap)) this.shootGun(id!, w);
-      } else if (w.kind === 'melee') { if (this.tactCost(w.ap)) this.melee(w); }
+      } else if (w.kind === 'melee') { if (this.tactCost(w.ap)) this.melee(id!, w); }
       else if (w.kind === 'thrown' && id && G.count(id) > 0) { if (this.tactCost(w.ap)) this.throwGrenade(id, w); }
     }
     // фонарик / FOV
@@ -600,18 +629,21 @@ export class Engine {
 
   shootGun(id: string, w: WeaponStats) {
     const G = useGame.getState();
-    G.setMag(id, (G.mags[id] ?? 0) - 1);
+    G.setMag(id, Math.max(0, (G.mags[id] ?? 0) - 1));
+    const wear = G.durability[id] ?? 100;
+    G.wearWeapon(id, wearPerShot(w));
     this.fireT = 60 / w.rpm;
     const o = this.camera.position.clone();
     const dir0 = this.lookDir();
     const spread = this.effectiveSpread(w) * Math.PI / 180;
+    const wearMul = dmgFactor(wear);
     const right = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = V().crossVectors(right, dir0).normalize();
     for (let i = 0; i < w.pellets; i++) {
       const r = Math.sqrt(Math.random()) * spread, a = Math.random() * 6.283;
       const d = dir0.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
       const origin = o.clone().addScaledVector(d, 0.5).addScaledVector(right, 0.12).addScaledVector(up, -0.1);
       // выстрел от прицела, но трассер из дула
-      this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: 1 });
+      this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: wearMul });
       void origin;
     }
     this.audio.shot(undefined, w.snd, !!w.energy);
@@ -623,7 +655,7 @@ export class Engine {
     if ((G.mags[id] ?? 1) - 0 <= 0 && G.count(w.ammo) > 0) setTimeout(() => this.reload(), 150);
   }
 
-  melee(w: WeaponStats) {
+  melee(id: string, w: WeaponStats) {
     const G = useGame.getState();
     if (this.meleeT > 0) return;
     this.meleeT = 60 / w.rpm; this.fireT = 60 / w.rpm; this.vmKick = 1.5;
@@ -632,7 +664,9 @@ export class Engine {
     const skill = G.skill(w.skill) / 100;
     this.audio.click();
     if (!hit) return;
-    const dmg = w.dmg * (1 + G.character.special.STR * 0.06) * (0.6 + skill * 0.7);
+    const wear = G.durability[id] ?? 100;
+    G.wearWeapon(id, wearPerShot(w)); // изнашивается только попадание, не взмахи в воздух
+    const dmg = w.dmg * (1 + G.character.special.STR * 0.06) * (0.6 + skill * 0.7) * dmgFactor(wear);
     const ref = hit.ref;
     const imp = d.clone().multiplyScalar(w.bm * 9 * (0.7 + G.character.special.STR * 0.07));
     if (ref?.type === 'actor') { const a = ref.obj as Actor; a.damage(dmg, a.partAt(hit.point), 'player', d); if (!a.dead) a.push(imp, 0.5); }
@@ -919,7 +953,7 @@ export class Engine {
     if (!this.alive || amount <= 0) return;
     const G = useGame.getState();
     const armor = G.equipped.armor ? ITEMS[G.equipped.armor]?.armor ?? 0 : 0;
-    const dmg = src === 'fall' || src === 'shock' ? amount : amount * (1 - armor);
+    const dmg = src === 'fall' || src === 'shock' || src === 'radiation' ? amount : amount * (1 - armor); // радиация — внутренние повреждения, броня не помогает
     G.setHp(G.hp - dmg);
     this.hurtT = 1; this.shakeV.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0);
     // направление урона в системе координат взгляда: 0° — спереди, 90° — справа, ±180° — сзади

@@ -7,6 +7,8 @@ import { areasNear } from '@/game/terrain';
 import { Bar } from './kit';
 import { cn } from '@/utils/cn';
 import { engine } from '@/game/engine';
+import { radBand } from '@/game/radiation';
+import { wearBand } from '@/game/durability';
 
 const fmtTime = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 const bearing = (dx: number, dz: number) => ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
@@ -101,12 +103,12 @@ export function HUD() {
     interact: x.interact, threat: x.threat, phase: x.phase, targets: x.targets, held: x.held,
     mag: x.mag, reserve: x.reserve, weapon: x.weapon, reloading: x.reloading, flash: x.flash,
     locked: x.locked, contextLost: x.contextLost, area: x.area, fps: x.fps, chunks: x.chunks, bodies: x.bodies,
-    stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp, hurtDir: x.hurtDir,
+    stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp, hurtDir: x.hurtDir, radRate: x.radRate,
   })));
   const g = useGame(useShallow((x) => ({
-    hp: x.hp, hunger: x.hunger, thirst: x.thirst, time: x.time, credits: x.credits,
+    hp: x.hp, hunger: x.hunger, thirst: x.thirst, time: x.time, credits: x.credits, rad: x.rad,
     equipped: x.equipped, hotbar: x.hotbar, notes: x.notes, settings: x.settings, ui: x.ui, character: x.character,
-    maxHp: x.maxHp, count: x.count, hasPerk: x.hasPerk, quests: x.quests,
+    maxHp: x.maxHp, count: x.count, hasPerk: x.hasPerk, quests: x.quests, durability: x.durability,
   })));
   const s = g.settings;
   const w = g.equipped.weapon ? ITEMS[g.equipped.weapon] : null;
@@ -211,6 +213,20 @@ export function HUD() {
 
       {/* низ-лево: состояние */}
       <div className="absolute bottom-4 left-4 w-60 space-y-1.5">
+        {g.rad > 1 && (() => {
+          const band = radBand(g.rad);
+          const suit = g.equipped.armor === 'techsuit';
+          const col = band === 'critical' ? '#ff2a1a' : band === 'hot' ? '#d8452f' : '#e3a23c';
+          return (
+            <div className={cn('flex items-center gap-2 border px-2 py-1 text-[9px] uppercase tracking-[0.18em]', band === 'critical' && 'pulse2')} style={{ borderColor: col + '77', background: 'rgba(0,0,0,0.6)', color: col }}>
+              <span aria-hidden className="text-[11px] leading-none">☢</span>
+              <span>{Math.round(g.rad)} рад</span>
+              <div className="h-1.5 w-16 overflow-hidden bg-black/70"><div className="h-full" style={{ width: `${Math.min(100, g.rad)}%`, background: col }} /></div>
+              {hud.radRate > 0.004 && <span className="pulse2">В зоне</span>}
+              {suit && <span className="text-[#6ab0ff]">Костюм</span>}
+            </div>
+          );
+        })()}
         <Bar value={g.hp} max={maxHp} color={lowHp ? '#d8452f' : '#5fd9a0'} label="Здоровье" h={10} />
         <Bar value={hud.stamina} max={100} color="#e3a23c" label="Выносливость" h={6} />
         {(g.hunger > 40 || g.thirst > 40) && <div className="flex gap-2 text-[10px]"><span className="text-[#e3a23c]">Голод {Math.round(g.hunger)}%</span><span className="text-[#6ab0ff]">Жажда {Math.round(g.thirst)}%</span></div>}
@@ -239,6 +255,18 @@ export function HUD() {
         <div className="text-xs uppercase tracking-widest text-[#7d8a82]">{hud.weapon}</div>
         {w?.weapon?.kind === 'gun' && <div className="text-3xl text-[#e8dcc4]">{hud.mag}<span className="text-lg text-[#7d8a82]"> / {hud.reserve}</span></div>}
         {w?.weapon?.kind === 'thrown' && <div className="text-3xl text-[#e8dcc4]">{hud.reserve}</div>}
+        {g.equipped.weapon && (() => {
+          const d = g.durability[g.equipped.weapon!] ?? 100;
+          if (d >= 100) return null;
+          const band = wearBand(d);
+          const col = band === 'worn' ? '#e3a23c' : '#d8452f';
+          return (
+            <div className="mt-1 flex items-center justify-end gap-2 text-[9px] uppercase tracking-[0.18em]" style={{ color: col }}>
+              <span>{band === 'broken' ? 'Сломано' : `Прочность ${Math.round(d)}%`}</span>
+              <div className="h-1 w-16 overflow-hidden bg-black/70"><div className={cn('h-full', band === 'broken' && 'pulse2')} style={{ width: `${d}%`, background: col }} /></div>
+            </div>
+          );
+        })()}
         {hud.reloading && <div className="pulse2 text-[11px] text-[#e3a23c]">перезарядка…</div>}
         {hud.flash && <div className="text-[10px] text-[#e3a23c]">фонарь вкл.</div>}
       </div>

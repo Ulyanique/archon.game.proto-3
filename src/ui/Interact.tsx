@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useGame } from '@/game/store';
-import { ITEMS, RECIPES, SKILLS } from '@/game/data';
+import { ITEMS, RECIPES, SKILLS, WEAPON_IDS } from '@/game/data';
+import { wearBand, repairCost } from '@/game/durability';
 import { getDialogue, getTerminal, STOCK, type DOpt } from '@/game/content';
 import { ctx } from '@/game/ctx';
 import { engine } from '@/game/engine';
@@ -192,8 +193,33 @@ function LootView() {
 function CraftView() {
   const g = useGame();
   if (!g.ui.craft) return null;
+  const worn = [...new Set(g.inventory.map((s) => s.id).filter((id) => WEAPON_IDS.includes(id)))]
+    .filter((id) => (g.durability[id] ?? 100) < 100)
+    .sort((a, b) => (g.durability[a] ?? 100) - (g.durability[b] ?? 100));
   return (
     <Modal title="Верстак: крафт и ремонт" onClose={() => g.closeUi()} wide>
+      <div className="mb-2 border border-[#2a332c] bg-[#0d100e] p-2">
+        <div className="mb-1 flex items-center justify-between"><span className="text-xs uppercase tracking-[0.2em] text-[#e8dcc4]">Ремонт оружия</span><span className="text-[10px] text-[#7d8a82]">металлолом ×{g.count('scrap_metal')}</span></div>
+        {worn.length === 0 && <div className="text-[11px] text-[#7d8a82]">Всё оружие в отличном состоянии. Износ копится за выстрелы и попадания ближкой.</div>}
+        <div className="grid gap-1.5 md:grid-cols-2">
+          {worn.map((id) => {
+            const d = g.durability[id] ?? 100, cost = repairCost(d), band = wearBand(d);
+            const col = band === 'worn' ? '#e3a23c' : band === 'broken' ? '#ff2a1a' : '#d8452f';
+            return (
+              <div key={id} className="flex items-center justify-between gap-2 border border-[#1d2420] bg-[#101412] p-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm text-[#e8dcc4]">{ITEMS[id].name}</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px]" style={{ color: col }}>
+                    <div className="h-1 w-14 overflow-hidden bg-black/70"><div className="h-full" style={{ width: `${d}%`, background: col }} /></div>
+                    {band === 'broken' ? 'СЛОМАНО' : `${Math.round(d)}%`}
+                  </div>
+                </div>
+                <Btn variant="amber" disabled={g.count('scrap_metal') < cost} onClick={() => g.repairWeapon(id)}>Починить ×{cost}</Btn>
+              </div>
+            );
+          })}
+        </div>
+      </div>
       <div className="grid gap-1.5 md:grid-cols-2">
         {RECIPES.map((r) => {
           const has = Object.entries(r.needs).every(([id, n]) => g.count(id) >= n);

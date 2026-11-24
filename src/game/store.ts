@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
+import { repairCost } from './durability';
 
 export interface Character {
   name: string; gender: 'м' | 'ж'; archetype: string; background: string;
@@ -59,6 +60,8 @@ export interface Snapshot {
   equipped: { weapon: string | null; armor: string | null }; hotbar: (string | null)[]; mags: Record<string, number>;
   quests: Record<string, QuestState>; flags: Record<string, any>; rep: Record<FactionKey, number>; karma: number; codex: string[];
   discovered: string[]; companion: { met: boolean; recruited: boolean; rel: number }; time: number;
+  /** Прочность оружия по id, 0..100 (отсутствует = 100 %). */
+  durability: Record<string, number>;
 }
 
 interface Game extends Snapshot {
@@ -99,18 +102,24 @@ interface Game extends Snapshot {
   setHotbar: (i: number, id: string | null) => void;
   updateSettings: (s: Partial<Settings>) => void;
   setMag: (id: string, n: number) => void;
+  /** Снять прочность с оружия (кламп 0..100), отсутствует = новое. */
+  wearWeapon: (id: string, amount: number) => void;
+  /** Полный ремонт на верстаке за металлолом. Возвращает успех. */
+  repairWeapon: (id: string) => boolean;
   maxHp: () => number;
   carryCap: () => number;
   weight: () => number;
   price: (id: string, buying: boolean) => number;
   setHp: (n: number) => void;
+  /** Добавить (или снять, если n < 0) рентген заражения; кламп 0..100. */
+  addRad: (n: number) => void;
 }
 
 let noteId = 1;
 const fresh = (): Snapshot => ({
   character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: defaultSpecial(), tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
   hp: 100, stamina: 100, hunger: 0, thirst: 0, rad: 0, credits: 100, inventory: [], equipped: { weapon: null, armor: null },
-  hotbar: Array(8).fill(null), mags: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 }, karma: 0, codex: [], discovered: [],
+  hotbar: Array(8).fill(null), mags: {}, durability: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 }, karma: 0, codex: [], discovered: [],
   companion: { met: false, recruited: false, rel: 0 }, time: 16 * 60 + 30,
 });
 
@@ -128,6 +137,7 @@ export const useGame = create<Game>((set, get) => ({
     if (bg === 'native') f.rep.obshchina = 15;
     if (bg === 'drifter') f.credits += 100;
     f.inventory = [{ id: 'pistol_r9', qty: 1 }, { id: 'ammo_9mm', qty: 36 }, { id: 'wrench', qty: 1 }, { id: 'ration', qty: 2 }, { id: 'water', qty: 2 }, { id: 'bandage', qty: 2 }, { id: 'grenade', qty: 2 }, { id: 'jacket', qty: 1 }];
+    f.durability = {};
     if (c.archetype === 'engineer') f.inventory.push({ id: 'toolkit', qty: 1 });
     if (c.archetype === 'scout') f.inventory.push({ id: 'lockpicks', qty: 1 });
     if (c.archetype === 'scientist') f.inventory.push({ id: 'multitool', qty: 1 });
@@ -139,12 +149,12 @@ export const useGame = create<Game>((set, get) => ({
     f.hp = 80 + c.special.END * 10 + 5 + (c.perks.includes('survivor') ? 20 : 0);
     set({ ...f, notes: [], ui: { ...emptyUi }, companionPresent: false });
   },
-  restore: (s) => set({ ...s, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
+  restore: (s) => set({ ...s, durability: s.durability ?? {}, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
   snapshot: () => {
     const g = get();
     return JSON.parse(JSON.stringify({
       character: g.character, hp: g.hp, stamina: g.stamina, hunger: g.hunger, thirst: g.thirst, rad: g.rad, credits: g.credits, inventory: g.inventory,
-      equipped: g.equipped, hotbar: g.hotbar, mags: g.mags, quests: g.quests, flags: g.flags, rep: g.rep, karma: g.karma, codex: g.codex,
+      equipped: g.equipped, hotbar: g.hotbar, mags: g.mags, durability: g.durability, quests: g.quests, flags: g.flags, rep: g.rep, karma: g.karma, codex: g.codex,
       discovered: g.discovered, companion: g.companion, time: g.time,
     }));
   },
@@ -304,10 +314,24 @@ export const useGame = create<Game>((set, get) => ({
     try { localStorage.setItem('archon.settings', JSON.stringify(get().settings)); } catch { /* ignore */ }
   },
   setMag: (id, n) => set((s) => ({ mags: { ...s.mags, [id]: n } })),
+  wearWeapon: (id, amount) => set((s) => ({ durability: { ...s.durability, [id]: Math.max(0, Math.min(100, (s.durability[id] ?? 100) - amount)) } })),
+  repairWeapon: (id) => {
+    const s = get();
+    const d = s.durability[id] ?? 100;
+    const cost = repairCost(d);
+    if (cost <= 0) { s.notify('Оружие в отличном состоянии', 'info'); return false; }
+    if (s.count('scrap_metal') < cost) { s.notify(`Не хватает металлолома — нужен ×${cost}`, 'bad'); return false; }
+    s.removeItem('scrap_metal', cost);
+    set((st) => ({ durability: { ...st.durability, [id]: 100 } }));
+    s.notify('Оружие отремонтировано', 'good');
+    s.giveXp(6, 'ремонт');
+    return true;
+  },
   maxHp: () => 80 + get().character.special.END * 10 + get().character.level * 5 + (get().hasPerk('survivor') ? 20 : 0),
   carryCap: () => 40 + get().character.special.STR * 10,
   weight: () => get().inventory.reduce((a, s) => a + (ITEMS[s.id]?.weight ?? 0) * s.qty, 0),
   setHp: (n) => set({ hp: Math.max(0, Math.min(get().maxHp(), n)) }),
+  addRad: (n) => set((s) => ({ rad: Math.max(0, Math.min(100, s.rad + n)) })),
   price: (id, buying) => {
     const g = get(); const d = ITEMS[id];
     if (!d) return 0;
@@ -337,11 +361,13 @@ export interface Hud {
   targets: HudTarget[]; locked: boolean; hitMark: number; /** what the last shot did: plain hit, head, kill or armour */ hitKind: HitKind; critical: boolean; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
   enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; held: string | null; speed: number; hurt: number; contextLost: boolean;
   stamina: number; awareness: number; hurtDir: number | null;
+  /** Рентгены в секунду в текущей точке (0 — чисто); для дозиметра HUD. */
+  radRate: number;
 }
 export const useHud = create<Hud>(() => ({
   mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
   maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, hitKind: 'hit', critical: false, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
-  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null,
+  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null, radRate: 0,
 }));
 
 export const isUiOpen = () => {
