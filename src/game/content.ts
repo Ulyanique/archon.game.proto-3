@@ -34,7 +34,7 @@ export interface TermContent {
 const miraReact = (delta: number, line: string) => {
   const s = g();
   if (!s.companion.recruited) return;
-  useGame.setState({ companion: { ...s.companion, rel: Math.max(-100, Math.min(100, s.companion.rel + delta)) } });
+  s.adjustCompanionRel(delta);
   s.notify('Мира: «' + line + '»', delta >= 0 ? 'good' : 'bad');
 };
 
@@ -313,8 +313,9 @@ export const DIALOGUES: Record<string, Dialogue> = {
   },
 
   mira: {
-    entry: () => (g().companion.recruited ? 'recruited' : g().companion.met ? 'rejoin' : 'start'),
+    entry: () => (g().flag('miraLeft') ? 'left' : g().companion.recruited ? 'recruited' : g().companion.met ? 'rejoin' : 'start'),
     nodes: {
+      left: { text: 'Мира не поднимает головы от дрона. «Я уже сказала тебе всё, что могла. Уходи.»', opts: [bye()] },
       start: { text: 'Мира не поднимает головы от разобранного дрона. «Если ты от Эйдос — разворачивайся. Я не люблю, когда мне улыбаются слишком ровно.»', enter: () => useGame.setState({ companion: { ...g().companion, met: true } }), opts: [
         { text: 'Я не от Эйдос. Я ищу того, кто отключил свет.', next: 'm2' },
         { text: '[Красноречие 45] Мне нужен проводник, и ты это знаешь.', check: { skill: 'speech', diff: 45, full: 'm_join', partial: 'm_price', fail: 'm_no' } },

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
 import { repairCost } from './durability';
+import { bus } from './bus';
 
 export interface Character {
   name: string; gender: 'м' | 'ж'; archetype: string; background: string;
@@ -113,6 +114,8 @@ interface Game extends Snapshot {
   setHp: (n: number) => void;
   /** Добавить (или снять, если n < 0) рентген заражения; кламп 0..100. */
   addRad: (n: number) => void;
+  /** Изменить отношения компаньона. Возвращает новое значение. При rel < −40 Мира уходит навсегда (miraLeft). */
+  adjustCompanionRel: (delta: number) => number;
 }
 
 let noteId = 1;
@@ -332,6 +335,21 @@ export const useGame = create<Game>((set, get) => ({
   weight: () => get().inventory.reduce((a, s) => a + (ITEMS[s.id]?.weight ?? 0) * s.qty, 0),
   setHp: (n) => set({ hp: Math.max(0, Math.min(get().maxHp(), n)) }),
   addRad: (n) => set((s) => ({ rad: Math.max(0, Math.min(100, s.rad + n)) })),
+  adjustCompanionRel: (delta) => {
+    const s = get();
+    const rel = Math.max(-100, Math.min(100, s.companion.rel + delta));
+    // точка невозврата: rel < −40 и спутница ещё с вами — она уходит навсегда
+    const farewell = rel < -40 && s.companion.recruited && !s.flags.miraLeft;
+    set((st) => ({
+      companion: { ...st.companion, rel, ...(farewell ? { recruited: false } : {}) },
+      ...(farewell ? { companionPresent: false, flags: { ...st.flags, miraLeft: true } } : {}),
+    }));
+    if (farewell) {
+      bus.emit('companion:dismiss'); // движок деспавнит её и возвращает в посёлок
+      get().notify('Мира снимает с ремня нашивку и молча кладёт её на ящик. «Нет. Я больше не иду с тобой.» Она уходит, не оборачиваясь.', 'bad');
+    }
+    return rel;
+  },
   price: (id, buying) => {
     const g = get(); const d = ITEMS[id];
     if (!d) return 0;
