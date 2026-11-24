@@ -429,21 +429,30 @@ export const DIALOGUES: Record<string, Dialogue> = {
 
   lenz: {
     nodes: {
-      start: { text: () => `Куратор Ленц улыбается слишком ровно. «${playerName()}. Эйдос ценит инициативных людей. Особенно тех, кто ничего не ломает.»${bg('courier') ? ' «Курьер… я помню ваши посылки. Вы были пунктуальны.»' : ''}`, opts: [
+      start: { text: () => `Куратор Ленц улыбается слишком ровно. «${playerName()}. Эйдос ценит инициативных людей. Особенно тех, кто ничего не ломает.»${bg('courier') ? ' «Курьер… я помню ваши посылки. Вы были пунктуальны.»' : ''}${g().rep.eidos <= -25 ? ' Но сегодня улыбки в его голосе нет: «Нам с вами не о чем говорить.»' : ''}`, opts: [
         { text: 'Почему Шлюз остался без энергии?', next: 'power' },
         { text: 'Что за комплекс Ω-3?', next: 'omega' },
-        { text: 'Предложение? (Выслушать сделку)', req: () => (g().quests.darkgrid?.stage ?? 0) >= 1 && !g().flag('lenzDeal') && !g().flag('darkgridDone'), next: 'deal' },
+        { text: 'Предложение? (Выслушать сделку)', req: () => (g().quests.darkgrid?.stage ?? 0) >= 1 && !g().flag('lenzDeal') && !g().flag('darkgridDone') && g().rep.eidos > -25, next: 'deal' },
+        { text: '[Эйдос ≥ 30] Карта-ключ «Ω-3». Сколько будет стоить?', req: () => g().rep.eidos >= 30 && !g().flag('lenzKeycard') && !g().flag('darkgridDone'), next: 'keycard' },
         bye(),
       ] },
       power: { text: '«Шлюз — это важный социальный проект. Но проект требует… расходов. Мы называем это “временной оптимизацией”. Это временно уже двадцать лет.»', opts: [back()] },
       omega: { text: '«Ω-3 — инфраструктурный объект. Там нечего смотреть. Кроме… нет, ничего. Закройте дверь. Её нет? Тогда ничего не закрывайте.»', opts: [back()] },
-      deal: { text: '«Оставьте линию как есть — и получите 400 кредитов от Эйдос, без вопросов. Мы очень ценим молчание. Мы его даже… оплачиваем.»', opts: [
-        { text: 'Принять 400 кр.', effect: () => { g().setFlag('lenzDeal', true); g().addItem('credits', 400); g().addRep('eidos', 15); g().addKarma(-8); g().notify('Вы взяли деньги Эйдос', 'bad'); }, next: END },
+      deal: { text: () => {
+        const rep = g().rep.eidos;
+        const pay = 400 + (rep >= 25 ? 150 : 0) + (rep >= 50 ? 150 : 0);
+        return `«Оставьте линию как есть — и получите ${pay} кредитов от Эйдос, без вопросов. Мы очень ценим молчание. Мы его даже… оплачиваем.»${rep >= 25 ? ' Он произносит это заметно теплее, чем прежде.' : ''}`;
+      }, opts: [
+        { text: 'Принять деньги.', effect: () => { const rep = g().rep.eidos; const pay = 400 + (rep >= 25 ? 150 : 0) + (rep >= 50 ? 150 : 0); g().setFlag('lenzDeal', true); g().addItem('credits', pay); g().addRep('eidos', 15); g().addKarma(-8); g().notify(`Вы взяли деньги Эйдос (+${pay} кр.)`, 'bad'); }, next: END },
         { text: '[Красноречие 55] Хочу больше — и информацию.', check: { skill: 'speech', diff: 55, full: 'deal_big', fail: 'deal_no', partial: 'deal_no' } },
         { text: 'Нет.', next: END },
       ] },
       deal_big: { text: 'Ленц на миг теряет улыбку. «600 кредитов. И совет: ядро реагирует на слова “Eleon” и “Харпер”. Это всё. Мы не знакомы.»', enter: () => { g().setFlag('lenzDeal', true); g().addItem('credits', 600); g().addRep('eidos', 10); g().addKarma(-8); g().setFlag('coreWords', true); }, opts: [bye()] },
       deal_no: { text: '«Жаль. Мы могли бы быть друзьями. Мы всё ещё можем — если вы передумаете.»', opts: [bye()] },
+      keycard: { text: 'Ленц медленно улыбается. «Пятьсот. И запомните: вы её никогда не покупали. Если спросят — вы нашли её в развалинах. Как и все остальные.»', opts: [
+        { text: 'Купить. (500 кр.)', req: () => g().credits >= 500, effect: () => { g().removeItem('credits', 500); g().addItem('keycard', 1); g().setFlag('lenzKeycard', true); g().notify('Получено: Ключ-карта «Ω-3»', 'good'); }, next: END },
+        bye('Не надо.'),
+      ] },
     },
   },
 

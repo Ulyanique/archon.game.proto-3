@@ -1144,6 +1144,12 @@ export class Engine {
     for (const a of areas) { const d = Math.hypot(a.x - this.curP.x, a.z - this.curP.z); if (d < a.radius && d < bd) { bd = d; best = a; } }
     for (const a of areas) { if (Math.hypot(a.x - this.curP.x, a.z - this.curP.z) < a.radius * 1.2 && !G.discovered.includes(a.id)) { G.discover(a.id); G.notify(`Открыто новое место: ${a.name}`, 'good'); G.giveXp(25, 'исследование'); } }
     if (best?.id !== this.curArea?.id) { this.curArea = best; this.areaName = best?.name ?? ''; if (best) G.notify(best.name); }
+    // репутация Эйдос ≥ 50: дроны Ω-3 признают вас «обслуживающим персоналом» (как перепрошивка, но заслуженно)
+    if (best?.id === 'omega3' && !G.flag('eidosTrusted') && useGame.getState().rep.eidos >= 50) {
+      G.setFlag('eidosTrusted', true);
+      ctx.machinesFriendly = true; ctx.ws.misc.machinesFriendly = true;
+      G.notify('Ω-3: машины сверяют вас со списком. Вы… в списке.', 'good');
+    }
     // событие: вход в подстанцию
     if (G.quests.darkgrid && !G.flag('enteredOmega') && best?.id === 'omega3' && this.curP.distanceTo(V(best.x, this.curP.y, best.z)) < 5) { G.setFlag('enteredOmega', true); G.giveXp(80, 'проникновение на Ω-3'); }
   }

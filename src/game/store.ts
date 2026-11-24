@@ -344,7 +344,12 @@ export const useGame = create<Game>((set, get) => ({
       if (power === 'restored' || power === 'shared') m *= 0.92;
       if (g.rep.obshchina >= 25) m *= 0.92;
       if (g.rep.obshchina <= -25) m *= 1.25;
-      if (d.cat === 'electronics' || d.cat === 'component') { if (g.flags.complexCut) m *= 1.35; }
+      if (d.cat === 'electronics' || d.cat === 'component') {
+        if (g.flags.complexCut) m *= 1.35;
+        // Эйдос отсылает детали втридорога — или с дисконтом, в зависимости от того, как вы себя вели
+        if (g.rep.eidos >= 25) m *= 0.9;
+        if (g.rep.eidos <= -25) m *= 1.15;
+      }
     } else m = 0.35 + barter / 340 + (g.hasPerk('manipulator') ? 0.15 : 0);
     return Math.max(1, Math.round(d.value * m));
   },
