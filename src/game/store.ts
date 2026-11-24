@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
+import { repairCost } from './durability';
+import { skillCostFor, skillCap } from './skills';
+import { bus } from './bus';
 
 export interface Character {
   name: string; gender: 'м' | 'ж'; archetype: string; background: string;
@@ -26,9 +29,13 @@ export interface Settings {
   quality: 'low' | 'medium' | 'high' | 'ultra'; sens: number; adsSens: number; invertY: boolean; fov: number;
   master: number; music: number; sfx: number; ambient: number; survival: 'off' | 'light' | 'normal';
   minimap: boolean; compass: boolean; markers: boolean; bindings: Record<string, string>; autosave: boolean;
+  /** сила тряски камеры (урон, взрывы), 0 — выключена */
+  shake: number;
+  /** покачивание камеры при ходьбе, 0 — выключено */
+  bob: number;
 }
 const loadSettings = (): Settings => {
-  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true };
+  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true, shake: 1, bob: 1 };
   try {
     const raw = localStorage.getItem('archon.settings');
     if (raw) { const p = JSON.parse(raw); return { ...def, ...p, bindings: { ...DEFAULT_BINDINGS, ...(p.bindings || {}) } }; }
@@ -55,6 +62,8 @@ export interface Snapshot {
   equipped: { weapon: string | null; armor: string | null }; hotbar: (string | null)[]; mags: Record<string, number>;
   quests: Record<string, QuestState>; flags: Record<string, any>; rep: Record<FactionKey, number>; karma: number; codex: string[];
   discovered: string[]; companion: { met: boolean; recruited: boolean; rel: number }; time: number;
+  /** Прочность оружия по id, 0..100 (отсутствует = 100 %). */
+  durability: Record<string, number>;
 }
 
 interface Game extends Snapshot {
@@ -95,18 +104,28 @@ interface Game extends Snapshot {
   setHotbar: (i: number, id: string | null) => void;
   updateSettings: (s: Partial<Settings>) => void;
   setMag: (id: string, n: number) => void;
+  /** Сколько очков навыков стоит следующая ступень навыка. */
+  skillCost: (k: SkillKey) => number;
+  /** Снять прочность с оружия (кламп 0..100), отсутствует = новое. */
+  wearWeapon: (id: string, amount: number) => void;
+  /** Полный ремонт на верстаке за металлолом. Возвращает успех. */
+  repairWeapon: (id: string) => boolean;
   maxHp: () => number;
   carryCap: () => number;
   weight: () => number;
   price: (id: string, buying: boolean) => number;
   setHp: (n: number) => void;
+  /** Добавить (или снять, если n < 0) рентген заражения; кламп 0..100. */
+  addRad: (n: number) => void;
+  /** Изменить отношения компаньона. Возвращает новое значение. При rel < −40 Мира уходит навсегда (miraLeft). */
+  adjustCompanionRel: (delta: number) => number;
 }
 
 let noteId = 1;
 const fresh = (): Snapshot => ({
   character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: defaultSpecial(), tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
   hp: 100, stamina: 100, hunger: 0, thirst: 0, rad: 0, credits: 100, inventory: [], equipped: { weapon: null, armor: null },
-  hotbar: Array(8).fill(null), mags: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 }, karma: 0, codex: [], discovered: [],
+  hotbar: Array(8).fill(null), mags: {}, durability: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 }, karma: 0, codex: [], discovered: [],
   companion: { met: false, recruited: false, rel: 0 }, time: 16 * 60 + 30,
 });
 
@@ -124,6 +143,7 @@ export const useGame = create<Game>((set, get) => ({
     if (bg === 'native') f.rep.obshchina = 15;
     if (bg === 'drifter') f.credits += 100;
     f.inventory = [{ id: 'pistol_r9', qty: 1 }, { id: 'ammo_9mm', qty: 36 }, { id: 'wrench', qty: 1 }, { id: 'ration', qty: 2 }, { id: 'water', qty: 2 }, { id: 'bandage', qty: 2 }, { id: 'grenade', qty: 2 }, { id: 'jacket', qty: 1 }];
+    f.durability = {};
     if (c.archetype === 'engineer') f.inventory.push({ id: 'toolkit', qty: 1 });
     if (c.archetype === 'scout') f.inventory.push({ id: 'lockpicks', qty: 1 });
     if (c.archetype === 'scientist') f.inventory.push({ id: 'multitool', qty: 1 });
@@ -131,15 +151,16 @@ export const useGame = create<Game>((set, get) => ({
     f.equipped = { weapon: c.archetype === 'soldier' ? 'carbine_bee' : 'pistol_r9', armor: 'jacket' };
     f.hotbar = [f.equipped.weapon, 'wrench', 'grenade', 'bandage', null, null, null, null];
     f.mags = { pistol_r9: 12, carbine_bee: 30 };
-    f.hp = 80 + c.special.END * 10 + (c.perks.includes('survivor') ? 20 : 0);
+    // стартовое здоровье = максимум на 1 уровне (80 + END*10 + level*5)
+    f.hp = 80 + c.special.END * 10 + 5 + (c.perks.includes('survivor') ? 20 : 0);
     set({ ...f, notes: [], ui: { ...emptyUi }, companionPresent: false });
   },
-  restore: (s) => set({ ...s, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
+  restore: (s) => set({ ...s, durability: s.durability ?? {}, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
   snapshot: () => {
     const g = get();
     return JSON.parse(JSON.stringify({
       character: g.character, hp: g.hp, stamina: g.stamina, hunger: g.hunger, thirst: g.thirst, rad: g.rad, credits: g.credits, inventory: g.inventory,
-      equipped: g.equipped, hotbar: g.hotbar, mags: g.mags, quests: g.quests, flags: g.flags, rep: g.rep, karma: g.karma, codex: g.codex,
+      equipped: g.equipped, hotbar: g.hotbar, mags: g.mags, durability: g.durability, quests: g.quests, flags: g.flags, rep: g.rep, karma: g.karma, codex: g.codex,
       discovered: g.discovered, companion: g.companion, time: g.time,
     }));
   },
@@ -206,6 +227,7 @@ export const useGame = create<Game>((set, get) => ({
   },
   giveXp: (n, why) => {
     const s = get(); const c = { ...s.character };
+    const lvlBefore = c.level;
     c.xp += n;
     let lvl = false;
     while (c.level < MAX_LEVEL && c.xp >= xpForLevel(c.level)) {
@@ -215,12 +237,21 @@ export const useGame = create<Game>((set, get) => ({
     }
     set({ character: c });
     s.notify(`+${n} опыта${why ? ' — ' + why : ''}`, 'xp');
-    if (lvl) { s.notify(`Новый уровень: ${c.level}! Очки навыков: ${c.skillPoints}`, 'good'); set({ hp: Math.max(get().hp, get().hp) }); }
+    if (lvl) {
+      // +5 к максимуму здоровья за каждый новый уровень, к текущему здоровью тоже
+      const gained = 5 * (c.level - lvlBefore);
+      set({ hp: Math.min(get().maxHp(), get().hp + gained) });
+      s.notify(`Новый уровень: ${c.level}! Очки навыков: ${c.skillPoints} · +${gained} к максимуму здоровья`, 'good');
+    }
   },
   spendSkill: (k) => {
     const s = get(); const c = { ...s.character, invested: { ...s.character.invested } };
-    if (c.skillPoints < 1 || s.skill(k) >= 100) return;
-    c.skillPoints--; c.invested[k] = (c.invested[k] || 0) + 1;
+    const cur = c.invested[k] || 0;
+    const cost = skillCostFor(cur);
+    const cap = skillCap(c.perks);
+    if (s.skill(k) >= cap) { s.notify(c.perks.includes('master') ? 'Навык на максимуме' : 'Предел 80 — нужен перк «Мастер своего дела»', 'bad'); return; }
+    if (c.skillPoints < cost) { s.notify(`Не хватает очков навыков (нужно ${cost})`, 'bad'); return; }
+    c.skillPoints -= cost; c.invested[k] = cur + 1;
     set({ character: c });
   },
   takePerk: (id) => {
@@ -293,10 +324,40 @@ export const useGame = create<Game>((set, get) => ({
     try { localStorage.setItem('archon.settings', JSON.stringify(get().settings)); } catch { /* ignore */ }
   },
   setMag: (id, n) => set((s) => ({ mags: { ...s.mags, [id]: n } })),
+  skillCost: (k) => skillCostFor(get().character.invested[k] || 0),
+  wearWeapon: (id, amount) => set((s) => ({ durability: { ...s.durability, [id]: Math.max(0, Math.min(100, (s.durability[id] ?? 100) - amount)) } })),
+  repairWeapon: (id) => {
+    const s = get();
+    const d = s.durability[id] ?? 100;
+    const cost = repairCost(d);
+    if (cost <= 0) { s.notify('Оружие в отличном состоянии', 'info'); return false; }
+    if (s.count('scrap_metal') < cost) { s.notify(`Не хватает металлолома — нужен ×${cost}`, 'bad'); return false; }
+    s.removeItem('scrap_metal', cost);
+    set((st) => ({ durability: { ...st.durability, [id]: 100 } }));
+    s.notify('Оружие отремонтировано', 'good');
+    s.giveXp(6, 'ремонт');
+    return true;
+  },
   maxHp: () => 80 + get().character.special.END * 10 + get().character.level * 5 + (get().hasPerk('survivor') ? 20 : 0),
   carryCap: () => 40 + get().character.special.STR * 10,
   weight: () => get().inventory.reduce((a, s) => a + (ITEMS[s.id]?.weight ?? 0) * s.qty, 0),
   setHp: (n) => set({ hp: Math.max(0, Math.min(get().maxHp(), n)) }),
+  addRad: (n) => set((s) => ({ rad: Math.max(0, Math.min(100, s.rad + n)) })),
+  adjustCompanionRel: (delta) => {
+    const s = get();
+    const rel = Math.max(-100, Math.min(100, s.companion.rel + delta));
+    // точка невозврата: rel < −40 и спутница ещё с вами — она уходит навсегда
+    const farewell = rel < -40 && s.companion.recruited && !s.flags.miraLeft;
+    set((st) => ({
+      companion: { ...st.companion, rel, ...(farewell ? { recruited: false } : {}) },
+      ...(farewell ? { companionPresent: false, flags: { ...st.flags, miraLeft: true } } : {}),
+    }));
+    if (farewell) {
+      bus.emit('companion:dismiss'); // движок деспавнит её и возвращает в посёлок
+      get().notify('Мира снимает с ремня нашивку и молча кладёт её на ящик. «Нет. Я больше не иду с тобой.» Она уходит, не оборачиваясь.', 'bad');
+    }
+    return rel;
+  },
   price: (id, buying) => {
     const g = get(); const d = ITEMS[id];
     if (!d) return 0;
@@ -309,7 +370,12 @@ export const useGame = create<Game>((set, get) => ({
       if (power === 'restored' || power === 'shared') m *= 0.92;
       if (g.rep.obshchina >= 25) m *= 0.92;
       if (g.rep.obshchina <= -25) m *= 1.25;
-      if (d.cat === 'electronics' || d.cat === 'component') { if (g.flags.complexCut) m *= 1.35; }
+      if (d.cat === 'electronics' || d.cat === 'component') {
+        if (g.flags.complexCut) m *= 1.35;
+        // Эйдос отсылает детали втридорога — или с дисконтом, в зависимости от того, как вы себя вели
+        if (g.rep.eidos >= 25) m *= 0.9;
+        if (g.rep.eidos <= -25) m *= 1.15;
+      }
     } else m = 0.35 + barter / 340 + (g.hasPerk('manipulator') ? 0.15 : 0);
     return Math.max(1, Math.round(d.value * m));
   },
@@ -317,16 +383,22 @@ export const useGame = create<Game>((set, get) => ({
 
 // ---- HUD store (частые обновления из движка, отдельно от тяжёлых меню) ----
 export interface HudTarget { x: number; y: number; name: string; hp: number; chance: number }
-interface Hud {
+/** Вид попадания — от него зависит цвет и форма хитмаркера. */
+export type HitKind = 'hit' | 'head' | 'kill' | 'armor';
+
+export interface Hud {
   mag: number; reserve: number; weapon: string; interact: string | null; interactLocked: boolean; threat: number; aim: boolean;
   yaw: number; px: number; pz: number; py: number; tactical: boolean; ap: number; maxAp: number; phase: 'player' | 'enemy';
-  targets: HudTarget[]; locked: boolean; hitMark: number; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
+  targets: HudTarget[]; locked: boolean; hitMark: number; /** what the last shot did: plain hit, head, kill or armour */ hitKind: HitKind; critical: boolean; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
   enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; held: string | null; speed: number; hurt: number; contextLost: boolean;
+  stamina: number; awareness: number; hurtDir: number | null;
+  /** Рентгены в секунду в текущей точке (0 — чисто); для дозиметра HUD. */
+  radRate: number;
 }
 export const useHud = create<Hud>(() => ({
   mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
-  maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
-  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false,
+  maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, hitKind: 'hit', critical: false, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
+  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null, radRate: 0,
 }));
 
 export const isUiOpen = () => {

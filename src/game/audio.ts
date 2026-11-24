@@ -151,7 +151,45 @@ export class AudioManager {
     if (!this.ready) return; const t = this.ac.currentTime, o = this.out(pos);
     this.burst(o, t, 1.6 * big, 3000, 70, 0.7, 1.4); this.tone(o, t, 90, 24, 1.2 * big, 1.3); this.burst(o, t + 0.06, 2.4, 600, 60, 0.5, 0.5);
   }
-  step(speed: number, crouch: boolean) { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.09, 420 + Math.random() * 200, 120, 1.2, (crouch ? 0.05 : 0.11) * Math.min(1.6, speed / 4), 'bandpass'); }
+  /** Материал пола меняет тембр шага — самый дешёвый способ сделать мир материальным. */
+  step(speed: number, crouch: boolean, surface: 'concrete' | 'metal' | 'dirt' | 'grass' | 'water' = 'dirt') {
+    if (!this.ready) return;
+    const t = this.ac.currentTime;
+    const vol = (crouch ? 0.05 : 0.11) * Math.min(1.6, speed / 4);
+    switch (surface) {
+      case 'metal':
+        this.burst(this.sfxG, t, 0.07, 1800 + Math.random() * 600, 700, 2.4, vol * 0.85, 'bandpass');
+        this.tone(this.sfxG, t, 240 + Math.random() * 60, 120, 0.06, vol * 0.35, 'triangle');
+        break;
+      case 'concrete':
+        this.burst(this.sfxG, t, 0.07, 900 + Math.random() * 300, 260, 1.6, vol * 0.9, 'bandpass');
+        break;
+      case 'water':
+        this.burst(this.sfxG, t, 0.16, 1400 + Math.random() * 500, 400, 0.9, vol * 0.8, 'bandpass');
+        this.burst(this.sfxG, t + 0.04, 0.1, 700, 200, 1.4, vol * 0.4, 'lowpass');
+        break;
+      case 'grass':
+        this.burst(this.sfxG, t, 0.11, 2600 + Math.random() * 900, 900, 0.7, vol * 0.55, 'highpass');
+        break;
+      default:
+        this.burst(this.sfxG, t, 0.09, 420 + Math.random() * 200, 120, 1.2, vol, 'bandpass');
+    }
+  }
+
+  /** Попадание по разным материалам — разный звук (мясо / броня / металл / бетон). */
+  impact(kind: 'flesh' | 'armor' | 'metal' | 'concrete' | 'headshot') {
+    if (!this.ready) return;
+    const t = this.ac.currentTime;
+    if (kind === 'headshot') {
+      this.burst(this.sfxG, t, 0.1, 2200, 500, 2.2, 0.5, 'bandpass');
+      this.tone(this.sfxG, t, 900, 300, 0.09, 0.28, 'square');
+      return;
+    }
+    if (kind === 'armor') { this.burst(this.sfxG, t, 0.06, 3200, 1400, 3, 0.3, 'bandpass'); this.tone(this.sfxG, t, 700, 380, 0.05, 0.12, 'square'); return; }
+    if (kind === 'metal') { this.burst(this.sfxG, t, 0.12, 2600, 800, 2.5, 0.35, 'bandpass'); this.tone(this.sfxG, t, 520, 240, 0.14, 0.16, 'triangle'); return; }
+    if (kind === 'concrete') { this.burst(this.sfxG, t, 0.09, 1200, 320, 1.2, 0.3, 'bandpass'); return; }
+    this.burst(this.sfxG, t, 0.08, 700, 200, 1.0, 0.34, 'lowpass');
+  }
   hit(pos: THREE.Vector3, machine: boolean) { if (!this.ready) return; const t = this.ac.currentTime, o = this.out(pos); if (machine) { this.tone(o, t, 1100 + Math.random() * 400, 400, 0.12, 0.35, 'square'); } this.burst(o, t, 0.1, 1500, 300, 1, 0.4, 'bandpass'); }
   thud(pos: THREE.Vector3, mass = 1) { if (!this.ready) return; const t = this.ac.currentTime, o = this.out(pos); this.burst(o, t, 0.25, 800, 100, 0.8, 0.3 * mass); this.tone(o, t, 120, 50, 0.2, 0.3 * mass); }
   door(pos: THREE.Vector3) { if (!this.ready) return; const t = this.ac.currentTime, o = this.out(pos); this.tone(o, t, 95, 60, 1.0, 0.35, 'sawtooth'); this.burst(o, t, 1.0, 600, 200, 1, 0.12, 'bandpass'); }
@@ -161,5 +199,7 @@ export class AudioManager {
   click() { if (!this.ready) return; this.burst(this.sfxG, this.ac.currentTime, 0.03, 4000, 3000, 2, 0.2, 'bandpass'); }
   ui(kind: 'good' | 'bad' | 'tick' = 'tick') { if (!this.ready) return; const t = this.ac.currentTime; if (kind === 'good') { this.tone(this.sfxG, t, 520, 780, 0.15, 0.12); } else if (kind === 'bad') { this.tone(this.sfxG, t, 200, 120, 0.25, 0.15, 'square'); } else this.tone(this.sfxG, t, 900, 700, 0.04, 0.06); }
   hurt() { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.25, 600, 120, 0.8, 0.5); this.tone(this.sfxG, t, 100, 50, 0.3, 0.4); }
+  /** Щелчок счётчика Гейгера: короткий треск в полосе 2–3 кГц. */
+  geiger(vol = 0.6) { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.018, 2600 + Math.random() * 800, 1500, 7, vol * 0.5, 'bandpass'); }
   dispose() { if (this.timer) clearInterval(this.timer); this.ac?.close(); }
 }

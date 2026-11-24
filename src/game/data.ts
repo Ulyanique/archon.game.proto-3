@@ -47,6 +47,7 @@ export const PERKS: Perk[] = [
   { id: 'analyst', name: 'Аналитик', desc: 'Показывает шансы проверок навыков и параметры целей.', level: 2, req: { INT: 6 } },
   { id: 'survivor', name: 'Выживший', desc: 'Урон от падения -50%, голод и жажда в 2 раза медленнее, +20 здоровья.', level: 2, req: { END: 6 } },
   { id: 'manipulator', name: 'Манипулятор', desc: 'Открывает варианты «Обман» в диалогах, +15% при продаже.', level: 8, req: { CHA: 7 }, skill: ['speech', 55] },
+  { id: 'master', name: 'Мастер своего дела', desc: 'Снимает потолок 80: любой навык можно довести рангами до 100.', level: 8, req: { INT: 6 } },
 ];
 
 export interface Archetype { id: string; name: string; desc: string; special: S; tags: SkillKey[] }

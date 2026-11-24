@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useGame, useHud, BIND_LABELS, DEFAULT_BINDINGS, type Panel as PanelId } from '@/game/store';
 import { ITEMS, PERKS, SKILLS, SPECIAL_INFO, SPECIAL_KEYS, FACTIONS, repTitle, xpForLevel, type ItemCat, type FactionKey } from '@/game/data';
 import { QUESTS, CODEX } from '@/game/content';
+import { skillCap } from '@/game/skills';
+import { karmaColor, karmaHint, karmaName } from '@/game/karma';
 import { areasNear, heightAt } from '@/game/terrain';
 import { engine } from '@/game/engine';
 import { Btn, Panel, Bar, Tag } from './kit';
@@ -72,7 +74,7 @@ function CharacterTab() {
             <Stat l="Здоровье" v={`${Math.round(g.hp)} / ${hp}`} /><Stat l="Грузоподъёмность" v={`${w.toFixed(1)} / ${carry} кг`} />
             <Stat l="Очки действий" v={String(8 + Math.floor(c.special.AGI / 2) + (g.hasPerk('fast_reflex') ? 2 : 0))} /><Stat l="Шанс крита" v={`${(3 + c.special.LCK * 1.2).toFixed(1)}%`} />
             <Stat l="Бросок / хват" v={`до ${25 + c.special.STR * 8} кг`} /><Stat l="Скорость" v={`${(3.8 * (1 + (c.special.AGI - 5) * 0.025)).toFixed(1)} м/с`} />
-            <Stat l="Броня" v={g.equipped.armor ? `${Math.round((ITEMS[g.equipped.armor].armor ?? 0) * 100)}%` : '0%'} /><Stat l="Карма" v={String(g.karma)} />
+            <Stat l="Броня" v={g.equipped.armor ? `${Math.round((ITEMS[g.equipped.armor].armor ?? 0) * 100)}%` : '0%'} /><Stat l="Карма" v={g.karma >= 0 ? `+${g.karma}` : String(g.karma)} />
             <Stat l="Голод / жажда" v={`${Math.round(g.hunger)}% / ${Math.round(g.thirst)}%`} /><Stat l="Кредиты" v={String(g.credits)} />
           </div>
         </Panel>
@@ -87,16 +89,19 @@ const Stat = ({ l, v }: { l: string; v: string }) => <div className="border bord
 
 function SkillsTab() {
   const g = useGame();
+  const cap = skillCap(g.character.perks);
   return (
     <div>
-      <div className="mb-3 flex items-center gap-3 text-sm"><Tag>Очки навыков: {g.character.skillPoints}</Tag><span className="text-[11px] text-[#7d8a82]">1 очко = +2 к навыку. ★ — фаворит (+20).</span></div>
+      <div className="mb-3 flex items-center gap-3 text-sm"><Tag>Очки навыков: {g.character.skillPoints}</Tag><span className="text-[11px] text-[#7d8a82]">Ранг даёт +2. Цена растёт (1→2→3…). Потолок {cap}{cap === 80 ? ' без перка «Мастер своего дела»' : ''}. ★ — фаворит (+20).</span></div>
       <div className="grid gap-2 md:grid-cols-2">
         {SKILLS.map((s) => {
           const v = g.skill(s.key);
+          const cost = g.skillCost(s.key);
+          const capped = v >= cap;
           return (
             <div key={s.key} className="flex items-center gap-3 border border-[#1d2420] bg-[#101412] p-2">
               <div className="flex-1"><div className="flex justify-between text-sm"><span>{g.character.tags.includes(s.key) && <span className="text-[#e3a23c]">★ </span>}{s.name}</span><span className="text-[#e8dcc4]">{v}</span></div><Bar value={Math.min(100, v)} color="#5fd9a0" h={4} /><div className="mt-1 text-[10px] text-[#7d8a82]">{s.desc}</div></div>
-              <Btn disabled={g.character.skillPoints < 1 || v >= 100} onClick={() => g.spendSkill(s.key)} className="px-2">+</Btn>
+              <Btn disabled={capped || g.character.skillPoints < cost} onClick={() => g.spendSkill(s.key)} className="px-2" title={capped ? (cap === 80 ? 'Предел 80 — нужен перк «Мастер своего дела»' : 'Навык максимален') : `Стоимость: ${cost} очко(а)`}>{capped ? (cap === 80 ? '80' : 'MAX') : `+${cost}`}</Btn>
             </div>
           );
         })}
@@ -311,7 +316,8 @@ function FactionsTab() {
         </Panel>
       ))}
       <Panel title="Репутация и карма" className="md:col-span-2">
-        <p className="text-sm text-[#b8c4bc]">Карма: <span className="text-[#e8dcc4]">{g.karma}</span>. Репутация контекстна: для одних вы герой, для других — преступник. Каждое решение запоминается.</p>
+        <p className="text-sm text-[#b8c4bc]">Карма: <span style={{ color: karmaColor(g.karma) }}>{g.karma >= 0 ? `+${g.karma}` : g.karma} · {karmaName(g.karma)}</span>. Репутация контекстна: для одних вы герой, для других — преступник. Каждое решение запоминается — и помнят все.</p>
+        <p className="mt-1 text-[11px] text-[#7d8a82]">{karmaHint(g.karma)}</p>
       </Panel>
     </div>
   );
@@ -378,6 +384,8 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
         <Slider l="Окружение" v={s.ambient} min={0} max={1} step={0.05} onChange={(n) => up({ ambient: n })} fmt={(n) => Math.round(n * 100) + '%'} />
         <div className="text-[11px] uppercase tracking-widest text-[#e3a23c]">Игра</div>
         <div className="flex items-center gap-2 text-sm"><span className="text-[#9fb0a6]">Выживание:</span>{(['off', 'light', 'normal'] as const).map((m) => <Btn key={m} variant={s.survival === m ? 'amber' : 'default'} onClick={() => up({ survival: m })}>{{ off: 'Выкл', light: 'Лёгкое', normal: 'Обычное' }[m]}</Btn>)}</div>
+        <Slider l="Тряска камеры" v={s.shake} min={0} max={1} step={0.1} onChange={(n) => up({ shake: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
+        <Slider l="Покачивание при ходьбе" v={s.bob} min={0} max={1} step={0.1} onChange={(n) => up({ bob: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
         {(['minimap', 'compass', 'markers', 'autosave'] as const).map((k) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={s[k]} onChange={(e) => up({ [k]: e.target.checked } as any)} />{{ minimap: 'Мини-карта', compass: 'Компас', markers: 'Маркеры заданий', autosave: 'Автосохранение' }[k]}</label>)}
         <div className="border border-[#1d2420] p-2 text-[10px] leading-4 text-[#7d8a82]">Облачная синхронизация (Supabase): не настроена — игра полностью локальная, сохранения в IndexedDB с контрольными суммами и резервной копией.</div>
       </div>

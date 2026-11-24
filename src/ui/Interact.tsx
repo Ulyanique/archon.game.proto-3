@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useGame } from '@/game/store';
-import { ITEMS, RECIPES, SKILLS } from '@/game/data';
+import { ITEMS, RECIPES, SKILLS, WEAPON_IDS } from '@/game/data';
+import { wearBand, repairCost } from '@/game/durability';
 import { getDialogue, getTerminal, STOCK, type DOpt } from '@/game/content';
 import { ctx } from '@/game/ctx';
 import { engine } from '@/game/engine';
+import { listSaves, type SaveMeta } from '@/game/save';
 import { Btn, Panel, Tag } from './kit';
 import { Menus } from './Panels';
 import { cn } from '@/utils/cn';
@@ -191,8 +193,33 @@ function LootView() {
 function CraftView() {
   const g = useGame();
   if (!g.ui.craft) return null;
+  const worn = [...new Set(g.inventory.map((s) => s.id).filter((id) => WEAPON_IDS.includes(id)))]
+    .filter((id) => (g.durability[id] ?? 100) < 100)
+    .sort((a, b) => (g.durability[a] ?? 100) - (g.durability[b] ?? 100));
   return (
     <Modal title="Верстак: крафт и ремонт" onClose={() => g.closeUi()} wide>
+      <div className="mb-2 border border-[#2a332c] bg-[#0d100e] p-2">
+        <div className="mb-1 flex items-center justify-between"><span className="text-xs uppercase tracking-[0.2em] text-[#e8dcc4]">Ремонт оружия</span><span className="text-[10px] text-[#7d8a82]">металлолом ×{g.count('scrap_metal')}</span></div>
+        {worn.length === 0 && <div className="text-[11px] text-[#7d8a82]">Всё оружие в отличном состоянии. Износ копится за выстрелы и попадания ближкой.</div>}
+        <div className="grid gap-1.5 md:grid-cols-2">
+          {worn.map((id) => {
+            const d = g.durability[id] ?? 100, cost = repairCost(d), band = wearBand(d);
+            const col = band === 'worn' ? '#e3a23c' : band === 'broken' ? '#ff2a1a' : '#d8452f';
+            return (
+              <div key={id} className="flex items-center justify-between gap-2 border border-[#1d2420] bg-[#101412] p-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm text-[#e8dcc4]">{ITEMS[id].name}</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px]" style={{ color: col }}>
+                    <div className="h-1 w-14 overflow-hidden bg-black/70"><div className="h-full" style={{ width: `${d}%`, background: col }} /></div>
+                    {band === 'broken' ? 'СЛОМАНО' : `${Math.round(d)}%`}
+                  </div>
+                </div>
+                <Btn variant="amber" disabled={g.count('scrap_metal') < cost} onClick={() => g.repairWeapon(id)}>Починить ×{cost}</Btn>
+              </div>
+            );
+          })}
+        </div>
+      </div>
       <div className="grid gap-1.5 md:grid-cols-2">
         {RECIPES.map((r) => {
           const has = Object.entries(r.needs).every(([id, n]) => g.count(id) >= n);
@@ -215,13 +242,35 @@ function CraftView() {
   );
 }
 
+/** Сколько прожил персонаж — в дорогих играх это часть прощания, а не цифра в статистике. */
+const runTime = (s: number) => `${Math.floor(s / 3600)} ч ${String(Math.floor(s / 60) % 60).padStart(2, '0')} мин`;
+const runDate = (t: number) => new Date(t).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+
 function DeathView() {
   const g = useGame();
+  const [saves, setSaves] = useState<SaveMeta[]>([]);
+  useEffect(() => {
+    if (g.ui.dead) listSaves().then((all) => setSaves(all.sort((a, b) => b.ts - a.ts).slice(0, 3)));
+  }, [g.ui.dead]);
   if (!g.ui.dead) return null;
   return (
     <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-black/85">
       <div className="text-5xl font-black tracking-[0.3em] text-[#d8452f]">ВЫ ПОГИБЛИ</div>
       <div className="text-sm text-[#7d8a82]">Мир продолжит жить без вас. Он, в сущности, всегда так делал.</div>
+      <div className="text-xs text-[#9fb0a6]">{g.character.name} · уровень {g.character.level} · в пути {runTime(engine.playTime)}</div>
+      <div className="flex flex-col items-stretch gap-1.5">
+        {saves.map((s) => (
+          <button key={s.slot} onClick={() => engine.startLoad(s.slot)}
+            className="flex min-w-[320px] items-center justify-between gap-4 border border-[#2a332c] bg-[#101412] px-3 py-2 text-left text-sm transition-colors hover:border-[#e3a23c]">
+            <span>
+              <span className="text-[#e8dcc4]">{s.slot === 'auto' ? 'Автосохранение' : s.name || s.slot}</span>
+              {s.level != null && <span className="ml-2 text-[11px] text-[#7d8a82]">ур. {s.level}</span>}
+            </span>
+            <span className="text-[11px] text-[#7d8a82]">{runDate(s.ts)}</span>
+          </button>
+        ))}
+        {saves.length === 0 && <div className="text-xs text-[#7d8a82]">Сохранений нет — путь придётся начать заново.</div>}
+      </div>
       <div className="flex gap-2"><Btn variant="amber" onClick={() => engine.startLoad('auto')}>Загрузить автосохранение</Btn><Btn onClick={() => { engine.stop(); g.closeUi(); g.setPhase('menu'); }}>В главное меню</Btn></div>
     </div>
   );

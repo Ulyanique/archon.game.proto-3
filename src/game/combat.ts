@@ -239,7 +239,7 @@ export class Combat {
     if (killed) {
       G.addRep('obshchina', -25); G.addKarma(-15);
       G.notify(`Вы убили ${a.name}. Это не забудут.`, 'bad');
-      if (G.companion.recruited) { useGame.setState({ companion: { ...G.companion, rel: G.companion.rel - 20 } }); G.notify('Мира: «Ты убил невиновного.»', 'bad'); }
+      if (G.companion.recruited) { G.notify('Мира: «Ты убил невиновного.»', 'bad'); G.adjustCompanionRel(-20); }
     } else { G.addRep('obshchina', -6); G.addKarma(-4); }
     for (const o of ctx.actors as Set<Actor>) if (o.type === 'npc' && o.role === 'Охрана' && !o.dead && o.curP.distanceTo(a.curP) < 90) { o.angry = true; o.state = 'combat'; o.lastKnown.copy(ctx.player.eye); }
   }

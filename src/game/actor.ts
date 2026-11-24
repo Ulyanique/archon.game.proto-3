@@ -194,9 +194,17 @@ export class Actor {
     if (part === 'legs') this.legT = 10;
     const pos = this.chestPos();
     ctx.fx.emit(pos, this.st.machine ? 0xffaa44 : 0xaa1818, this.st.machine ? 10 : 8, 3.5, 0.5, 9, dir);
-    ctx.audio?.hit(pos, this.st.machine);
+    if (src === 'player' && ctx.audio?.impact) {
+      // звук попадания по материалу цели: попадание в голову, по броне, по машине, по мясу
+      const resist = this.st.resist;
+      ctx.audio.impact(part === 'head' ? 'headshot' : this.st.machine ? 'metal' : resist > 0.25 ? 'armor' : 'flesh');
+    } else {
+      ctx.audio?.hit(pos, this.st.machine);
+    }
     if (src === 'player') {
-      ctx.hitMark?.(part === 'head' || dealt > 60);
+      const kind = this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : this.st.resist > 0.25 && !this.st.machine ? 'armor' : 'hit';
+      ctx.hitMark?.(part === 'head' || dealt > 60 || this.hp <= 0, kind, dealt > 60);
+      ctx.engine?.hitStopFor?.(this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : 'body');
       if (this.faction === 'friendly') ctx.onCrime?.(this, this.hp <= 0);
       if (this.st.machine) this.provoked = true;
     }
@@ -330,6 +338,26 @@ export class Actor {
     } else if (this.goTo(this.wanderTo, 1.3, dt, 0.8) || this.wanderT <= 0) { this.wanderTo = null; this.wanderT = 2 + Math.random() * 6; }
   }
 
+  /**
+   * Публикует «осведомлённость» врага для HUD-индикатора скрытности:
+   * 0 — не подозревает, 1 — вот-вот обнаружит. Дальность видимости врага (detectRange)
+   * используется как верхняя граница, поэтому индикатор честно отражает математику стелса.
+   */
+  publishAwareness() {
+    if (this.dead || this.type === 'turret' || this.type === 'companion' || this.faction !== 'hostile') return;
+    const d = this.curP.distanceTo(ctx.player.pos);
+    const range = this.detectRange('player');
+    let a = 0;
+    if (this.los) a = 1;
+    else if (this.state === 'combat') a = 1;
+    else if (this.state === 'investigate' || this.state === 'search') a = 0.5;
+    else if (d < range) a = 0.35 * (1 - d / Math.max(1, range)) + 0.1;
+    else if (d < range * 1.6) a = 0.08;
+    const prev = ctx.awareness ?? 0;
+    // берём максимум по всем врагам: индикатор гаснет, когда рядом никого нет
+    ctx.awareness = a > prev ? a : Math.max(a, prev * 0.94);
+  }
+
   detectRange(kind: string): number {
     if (kind === 'companion') return 24;
     const p = ctx.player;
@@ -377,7 +405,7 @@ export class Actor {
 
   updateHostile(dt: number) {
     this.senseT -= dt;
-    if (this.senseT <= 0) { this.senseT = 0.2 + Math.random() * 0.1; this.sense(); }
+    if (this.senseT <= 0) { this.senseT = 0.2 + Math.random() * 0.1; this.sense(); this.publishAwareness(); }
     if (!this.los) this.sawT += dt;
     const speed = this.st.speed;
     switch (this.state) {
@@ -477,7 +505,7 @@ export class Actor {
     const off = this.disabled || ctx.turretsOff;
     if (off) { if (this.parts.eye) this.parts.eye.color.set(0x221111); return; }
     this.senseT -= dt;
-    if (this.senseT <= 0) { this.senseT = 0.25; this.state = 'scan'; this.sense(); this.state = this.los ? 'combat' : 'scan'; }
+    if (this.senseT <= 0) { this.senseT = 0.25; this.state = 'scan'; this.sense(); this.state = this.los ? 'combat' : 'scan'; this.publishAwareness(); }
     const head = this.parts.head!;
     if (this.los) {
       const t = this.lastKnown, my = this.curP;

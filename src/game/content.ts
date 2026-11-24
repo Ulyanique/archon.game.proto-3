@@ -2,6 +2,7 @@ import { useGame } from './store';
 import { bus } from './bus';
 import type { SkillKey } from './data';
 import { mulberry32, pick } from './noise';
+import { karmaCoda } from './karma';
 
 const g = () => useGame.getState();
 
@@ -33,7 +34,7 @@ export interface TermContent {
 const miraReact = (delta: number, line: string) => {
   const s = g();
   if (!s.companion.recruited) return;
-  useGame.setState({ companion: { ...s.companion, rel: Math.max(-100, Math.min(100, s.companion.rel + delta)) } });
+  s.adjustCompanionRel(delta);
   s.notify('Мира: «' + line + '»', delta >= 0 ? 'good' : 'bad');
 };
 
@@ -102,7 +103,7 @@ export const TERMINALS: Record<string, TermContent> = {
           g().addRep('obshchina', 30); g().addRep('eidos', -30); g().addKarma(-5); g().setFlag('complexCut', true);
           g().giveXp(r === 'full' ? 320 : 220, 'энергия возвращена');
           miraReact(-30, 'Ты знал, что там люди. Ты знал.');
-          return r === 'full' ? 'Линия переключена. Свет в Шлюзе будет стабильным.' : 'Линия переключена, но стабилизатор нужен — свет будет иногда мигать.';
+          return (r === 'full' ? 'Линия переключена. Свет в Шлюзе будет стабильным.' : 'Линия переключена, но стабилизатор нужен — свет будет иногда мигать.') + karmaCoda(g().karma);
         },
       },
       {
@@ -113,7 +114,7 @@ export const TERMINALS: Record<string, TermContent> = {
           g().addRep('obshchina', 15); g().addRep('eidos', -50); g().addKarma(-25); g().giveXp(260, 'комплекс отключён');
           bus.emit('machines:disable');
           miraReact(-45, 'Там была моя мать. Я НИКОГДА тебе этого не прощу.');
-          return 'ПИТАНИЕ ОТКЛЮЧЕНО. Турели и дроны Ω-3 выключаются. Вы слышите, как где-то внизу стихает гул.';
+          return 'ПИТАНИЕ ОТКЛЮЧЕНО. Турели и дроны Ω-3 выключаются. Вы слышите, как где-то внизу стихает гул.' + karmaCoda(g().karma);
         },
       },
       {
@@ -123,7 +124,7 @@ export const TERMINALS: Record<string, TermContent> = {
           resolvePower('shared', 'Вы договорились с ядром: питание поделено. Шлюз получил половину — и обещание, что Инкубатор будет «улучшен».');
           g().addRep('obshchina', 12); g().addRep('eidos', 12); g().addKarma(10); g().giveXp(420, 'компромисс с ядром');
           miraReact(8, 'Половина… Значит, они всё ещё живы. Я буду сюда приходить.');
-          return 'ЯДРО: «Вы — первый посетитель, который не груз. Переговоры приняты.»\nОтныне линия делится 50/50.';
+          return 'ЯДРО: «Вы — первый посетитель, который не груз. Переговоры приняты.»\nОтныне линия делится 50/50.' + karmaCoda(g().karma);
         },
       },
       {
@@ -134,7 +135,7 @@ export const TERMINALS: Record<string, TermContent> = {
           g().addItem('personal_cell', 1); g().addItem('credits', 300); g().addRep('obshchina', -25); g().addRep('eidos', 10); g().addKarma(-15);
           g().giveXp(240, 'энергия присвоена');
           miraReact(-25, 'Так вот каким ты оказался.');
-          return 'Накопитель заряжается. Вы чувствуете себя ужасно практичным.';
+          return 'Накопитель заряжается. Вы чувствуете себя ужасно практичным.' + karmaCoda(g().karma);
         },
       },
       {
@@ -276,9 +277,11 @@ export const DIALOGUES: Record<string, Dialogue> = {
         { text: 'Показать товары.', next: '@trade' },
         { text: 'Мне нужно реле-стабилизатор для Тихона.', req: () => !!g().quests.relay && g().count('relay_unit') === 0, next: 'relay' },
         { text: 'Что нового в Шлюзе?', next: 'news' },
+        { text: '[Карма 25] Твой свет скоро вернётся. Я это устрою.', req: () => g().karma >= 25 && !g().flag('zinKind'), next: 'kind' },
         bye('Просто проходил мимо.'),
       ] },
       news: { text: '«Тихон ноет про реле. Игнат ноет про свет. Лея ноет про пациентов. А я — тихий, спокойный человек. Просто считаю деньги, пока вы ноете.»', opts: [back()] },
+      kind: { text: 'Зиновий смотрит долго, потом суёт вам в карман маленький пакет. «Антирад. Никому не говори. Или скажи — мне всё равно. О тебе, кажется, говорят хорошее.»', enter: () => { g().setFlag('zinKind', true); g().addItem('antirad', 1); g().addRep('obshchina', 5); }, opts: [bye('Держись.')] },
       relay: { text: '«Реле? Есть. Одно. 280 кредитов — как за почку, только больше пользы.»', opts: [
         { text: 'Беру. (280 кр.)', req: () => g().count('credits') >= 280 && !g().flag('relaySold'), effect: () => { g().removeItem('credits', 280); g().addItem('relay_unit', 1); g().setFlag('relaySold', true); g().notify('Получено: Реле-стабилизатор'); }, next: END },
         { text: '[Красноречие 50] Давайте скидку. Тихон — ваш сосед.', check: { skill: 'speech', diff: 50, full: 'relay_disc', fail: 'relay_no', partial: 'relay_no' }, req: () => !g().flag('relaySold') },
@@ -310,8 +313,9 @@ export const DIALOGUES: Record<string, Dialogue> = {
   },
 
   mira: {
-    entry: () => (g().companion.recruited ? 'recruited' : g().companion.met ? 'rejoin' : 'start'),
+    entry: () => (g().flag('miraLeft') ? 'left' : g().companion.recruited ? 'recruited' : g().companion.met ? 'rejoin' : 'start'),
     nodes: {
+      left: { text: 'Мира не поднимает головы от дрона. «Я уже сказала тебе всё, что могла. Уходи.»', opts: [bye()] },
       start: { text: 'Мира не поднимает головы от разобранного дрона. «Если ты от Эйдос — разворачивайся. Я не люблю, когда мне улыбаются слишком ровно.»', enter: () => useGame.setState({ companion: { ...g().companion, met: true } }), opts: [
         { text: 'Я не от Эйдос. Я ищу того, кто отключил свет.', next: 'm2' },
         { text: '[Красноречие 45] Мне нужен проводник, и ты это знаешь.', check: { skill: 'speech', diff: 45, full: 'm_join', partial: 'm_price', fail: 'm_no' } },
@@ -323,11 +327,20 @@ export const DIALOGUES: Record<string, Dialogue> = {
       m_price: { text: '«Пойду, если пообещаешь одно: что бы ты там ни нашёл — скажешь мне правду. Всю.»', opts: [{ text: 'Обещаю.', next: 'm_join' }, { text: 'Не могу обещать.', next: 'm_no' }] },
       m_join: { text: '«Хорошо. Только не жди, что я стану болтать. Я стреляю, чиню и молчу — в этом порядке.»', enter: () => { useGame.setState({ companion: { ...g().companion, recruited: true, met: true, rel: Math.max(g().companion.rel, 10) }, companionPresent: true }); bus.emit('companion:recruit'); g().notify('Мира присоединилась к вам', 'good'); }, opts: [bye('Идём.')] },
       m_no: { text: '«Тогда разойдёмся. Мир большой, а ты — не обязательно тот, кто мне нужен.»', opts: [bye()] },
-      recruited: { text: () => `Мира поправляет ремень. «Что? Отношение ко мне: ${g().companion.rel >= 30 ? 'нормальное' : g().companion.rel >= 0 ? 'настороженное' : 'ледяное'}.»`, opts: [
+      recruited: { text: () => {
+        const rel = g().companion.rel, k = g().karma;
+        const mood = rel >= 30 ? 'нормальное' : rel >= 0 ? 'настороженное' : 'ледяное';
+        const edge = k >= 25 ? ' Голос уже не колючий.' : k <= -25 ? ' Она заметно напряжена.' : '';
+        return `Мира поправляет ремень. «Что? Отношение ко мне: ${mood}.»${edge}`;
+      }, opts: [
         { text: 'Расскажи о себе.', next: 'm_story' },
+        { text: '[Карма 25] Ты была права — я найду тех, кто это сделал. И я наблюдаю за каждым.', req: () => g().karma >= 25 && !g().flag('miraVow'), next: 'vow' },
+        { text: '[Карма −25] Когда это кончится, им всем конец.', req: () => g().karma <= -25 && !g().flag('miraDark'), next: 'dark' },
         { text: 'Подожди здесь, в Шлюзе.', next: END, effect: () => { useGame.setState({ companion: { ...g().companion, recruited: false }, companionPresent: false }); bus.emit('companion:dismiss'); g().notify('Мира осталась в посёлке'); } },
         bye('Ничего. Идём.'),
       ] },
+      vow: { text: 'Мира долго смотрит на вас. Потом кивает — один раз, резкий, как птичье движение. «Хорошо. Я буду верить тебе… до первого стакана воды. А потом буду проверять.»', enter: () => { g().setFlag('miraVow', true); const c = g().companion; useGame.setState({ companion: { ...c, rel: Math.min(100, c.rel + 10) } }); g().notify('Мира: «Идём.» (+10 отношений)', 'good'); }, opts: [bye('Договорились.')] },
+      dark: { text: 'Голос у Миры становится очень тихим. «Ты понимаешь, что ты сказал? Я не стану помогать тем, кто считать трупы называет “тем, что надо”.»', enter: () => { g().setFlag('miraDark', true); const c = g().companion; useGame.setState({ companion: { ...c, rel: Math.max(-100, c.rel - 10) } }); g().notify('Мира: «Не сейчас.» (−10 отношений)', 'bad'); }, opts: [bye('…Ладно.')] },
       m_story: { text: '«Моя мать работала в Эйдос — в Инкубаторе. Говорила: добровольцы, творчество, бессмертие. Потом сообщения кончились. Одиннадцать лет назад. Я не верю, что там просто “серверы”.»', enter: () => { if (!g().flag('miraStory')) { g().setFlag('miraStory', true); useGame.setState({ companion: { ...g().companion, rel: g().companion.rel + 8 } }); } }, opts: [back('Я найду правду.', 'recruited')] },
     },
   },
@@ -338,6 +351,7 @@ export const DIALOGUES: Record<string, Dialogue> = {
         { text: 'Показать медикаменты.', next: '@trade' },
         { text: 'Подлатайте меня. (20 кр.)', req: () => g().hp < g().maxHp() && g().credits >= 20, effect: () => { g().removeItem('credits', 20); g().setHp(g().maxHp()); g().notify('Лея залатала вас. Здоровье восстановлено', 'good'); }, next: END },
         { text: '[Медицина 40] Могу помочь вам с пациентами.', check: { skill: 'medicine', diff: 40, full: 'help', fail: 'nohelp', partial: 'nohelp' }, req: () => !g().flag('leyaHelp') },
+        { text: '[Карма 15] Я слышал о вас от хороших людей.', req: () => g().karma >= 15 && !g().flag('leyaKind'), effect: () => { g().setFlag('leyaKind', true); g().addItem('medkit', 1); g().notify('Лея: «Приходите, пока город ещё светит»', 'good'); }, next: END },
         bye(),
       ] },
       help: { text: '«Вы… действительно умеете? Тогда держите этот антирад и ничего не спрашивайте.»', enter: () => { g().setFlag('leyaHelp', true); g().addItem('antirad', 2); g().addItem('medkit', 1); g().giveXp(80, 'помощь Лее'); g().addRep('obshchina', 5); }, opts: [bye('Рада помочь.')] },
@@ -366,6 +380,8 @@ export const DIALOGUES: Record<string, Dialogue> = {
       start: { text: 'Охранник Гром стоит на посту. Выглядит как человек, который охраняет то, чего давно нет. «Стой. Кто идёт? А, неважно. Проходи. Мне всё равно.»', opts: [
         { text: 'Ты знаешь способ попасть на Ω-3?', next: 'omega' },
         { text: 'Как дела?', next: 'how' },
+        { text: '[Карма 15] Держись, напарник.', req: () => g().karma >= 15 && !g().flag('gromKind'), next: 'kind' },
+        { text: '[Карма −20] Смотри под ноги. И в мои глаза — не смотри.', req: () => g().karma <= -20, next: 'menace' },
         bye(),
       ] },
       how: { text: '«Охраняю. Вчера охранял от ветра. Сегодня — от тебя. Завтра — от самого себя. Это называется карьерный рост.»', opts: [back()] },
@@ -377,6 +393,8 @@ export const DIALOGUES: Record<string, Dialogue> = {
       paid: { text: '«Я тебя не видел. И денег — тоже.»', opts: [bye()] },
       free: { text: 'Гром отдаёт честь. «Из совета? Тогда с восточной стороны Ω-3 бетон тонкий. Взрывом можно. Только бочки — у ограды, ага. Не кури.»', enter: () => { g().setFlag('weakWall', true); g().giveXp(30, 'уговорил охранника'); }, opts: [bye()] },
       nope: { text: '«Из совета? Ха. Совет не говорит, совет голосует.»', opts: [back()] },
+      kind: { text: 'Гром моргает. Несколько раз. «Т… ты первый, кто вообще заметил, что я здесь.» Он выпрямляется. Кажется, стоять стало чуть легче.', enter: () => { g().setFlag('gromKind', true); g().addRep('obshchina', 5); g().giveXp(20, 'доброе слово охраннику'); }, opts: [bye('Рад за тебя.')] },
+      menace: { text: 'Гром медленно отводит взгляд и сжимается в комок. «Я ничего не видел. Я вообще не умею видеть. Это называется профпригодность.»', opts: [bye()] },
     },
   },
 
@@ -398,31 +416,44 @@ export const DIALOGUES: Record<string, Dialogue> = {
       start: { text: () => `Брат Ом простирает руки к лампочке. «Свёртка близка! Приветствую, дитя схемы.»${bg('fugitive') ? ' Он замирает. «Ты… ты помнишь Белый Свет. Ты — Свёрнутый.»' : ''}`, opts: [
         { text: 'Что такое Свёртка?', next: 'about' },
         { text: '[Наука 50] Архон — не бог, а система.', check: { skill: 'science', diff: 50, full: 'debate', partial: 'about', fail: 'faith' } },
+        { text: '[Карма 25] Прошу благословения — не для себя, для посёлка.', req: () => g().karma >= 25 && !g().flag('omBless'), next: 'bless' },
+        { text: '[Карма −25] Я знаю, что случается со священниками, которые мешают.', req: () => g().karma <= -25 && !g().flag('omFear'), next: 'fear' },
         bye(),
       ] },
       about: { text: '«Свёртка — это когда все мысли людей сложатся в одну. Это будет прекрасно и шумно. Пожертвуйте на храм: храм — это ящик, а ящик — это мы.»', opts: [back()] },
       debate: { text: 'Ом долго молчит. «…Ты, возможно, прав. Но мне будет плохо без бога. Держи амулет. Он тёплый.»', enter: () => { if (!g().flag('omDebate')) { g().setFlag('omDebate', true); g().addItem('circuit', 1); g().giveXp(60, 'диспут'); } }, opts: [bye()] },
       faith: { text: '«Ересь! Но я прощаю, потому что прощение — самая дешёвая энергия.»', opts: [back()] },
+      bless: { text: 'Ом долго смотрит на вас, потом поднимает обе руки к лампочке. «Даже Свёртка милостива к таким просьбам.» Он протягивает вам заряженную лампочку и горсть схем. «Идите с миром. Свет — за тех, кто просит за других.»', enter: () => { g().setFlag('omBless', true); g().addItem('circuit', 1); g().giveXp(60, 'благословение Ом'); }, opts: [bye('Спасибо, отче.')] },
+      fear: { text: 'Ом бледнеет и прижимает ящик к себе, как щит. «Храм… храм всегда гостеприимен. Особенно — для гостей, которых нельзя прогнать.» Он шепчет: «Возьмите, что есть. Только — доброты к нам. Доброты.»', enter: () => { g().setFlag('omFear', true); g().addItem('circuit', 2); g().notify('Ом вручил схемы, не поднимая глаз', 'bad'); }, opts: [bye('…')] },
     },
   },
 
   lenz: {
     nodes: {
-      start: { text: () => `Куратор Ленц улыбается слишком ровно. «${playerName()}. Эйдос ценит инициативных людей. Особенно тех, кто ничего не ломает.»${bg('courier') ? ' «Курьер… я помню ваши посылки. Вы были пунктуальны.»' : ''}`, opts: [
+      start: { text: () => `Куратор Ленц улыбается слишком ровно. «${playerName()}. Эйдос ценит инициативных людей. Особенно тех, кто ничего не ломает.»${bg('courier') ? ' «Курьер… я помню ваши посылки. Вы были пунктуальны.»' : ''}${g().rep.eidos <= -25 ? ' Но сегодня улыбки в его голосе нет: «Нам с вами не о чем говорить.»' : ''}`, opts: [
         { text: 'Почему Шлюз остался без энергии?', next: 'power' },
         { text: 'Что за комплекс Ω-3?', next: 'omega' },
-        { text: 'Предложение? (Выслушать сделку)', req: () => (g().quests.darkgrid?.stage ?? 0) >= 1 && !g().flag('lenzDeal') && !g().flag('darkgridDone'), next: 'deal' },
+        { text: 'Предложение? (Выслушать сделку)', req: () => (g().quests.darkgrid?.stage ?? 0) >= 1 && !g().flag('lenzDeal') && !g().flag('darkgridDone') && g().rep.eidos > -25, next: 'deal' },
+        { text: '[Эйдос ≥ 30] Карта-ключ «Ω-3». Сколько будет стоить?', req: () => g().rep.eidos >= 30 && !g().flag('lenzKeycard') && !g().flag('darkgridDone'), next: 'keycard' },
         bye(),
       ] },
       power: { text: '«Шлюз — это важный социальный проект. Но проект требует… расходов. Мы называем это “временной оптимизацией”. Это временно уже двадцать лет.»', opts: [back()] },
       omega: { text: '«Ω-3 — инфраструктурный объект. Там нечего смотреть. Кроме… нет, ничего. Закройте дверь. Её нет? Тогда ничего не закрывайте.»', opts: [back()] },
-      deal: { text: '«Оставьте линию как есть — и получите 400 кредитов от Эйдос, без вопросов. Мы очень ценим молчание. Мы его даже… оплачиваем.»', opts: [
-        { text: 'Принять 400 кр.', effect: () => { g().setFlag('lenzDeal', true); g().addItem('credits', 400); g().addRep('eidos', 15); g().addKarma(-8); g().notify('Вы взяли деньги Эйдос', 'bad'); }, next: END },
+      deal: { text: () => {
+        const rep = g().rep.eidos;
+        const pay = 400 + (rep >= 25 ? 150 : 0) + (rep >= 50 ? 150 : 0);
+        return `«Оставьте линию как есть — и получите ${pay} кредитов от Эйдос, без вопросов. Мы очень ценим молчание. Мы его даже… оплачиваем.»${rep >= 25 ? ' Он произносит это заметно теплее, чем прежде.' : ''}`;
+      }, opts: [
+        { text: 'Принять деньги.', effect: () => { const rep = g().rep.eidos; const pay = 400 + (rep >= 25 ? 150 : 0) + (rep >= 50 ? 150 : 0); g().setFlag('lenzDeal', true); g().addItem('credits', pay); g().addRep('eidos', 15); g().addKarma(-8); g().notify(`Вы взяли деньги Эйдос (+${pay} кр.)`, 'bad'); }, next: END },
         { text: '[Красноречие 55] Хочу больше — и информацию.', check: { skill: 'speech', diff: 55, full: 'deal_big', fail: 'deal_no', partial: 'deal_no' } },
         { text: 'Нет.', next: END },
       ] },
       deal_big: { text: 'Ленц на миг теряет улыбку. «600 кредитов. И совет: ядро реагирует на слова “Eleon” и “Харпер”. Это всё. Мы не знакомы.»', enter: () => { g().setFlag('lenzDeal', true); g().addItem('credits', 600); g().addRep('eidos', 10); g().addKarma(-8); g().setFlag('coreWords', true); }, opts: [bye()] },
       deal_no: { text: '«Жаль. Мы могли бы быть друзьями. Мы всё ещё можем — если вы передумаете.»', opts: [bye()] },
+      keycard: { text: 'Ленц медленно улыбается. «Пятьсот. И запомните: вы её никогда не покупали. Если спросят — вы нашли её в развалинах. Как и все остальные.»', opts: [
+        { text: 'Купить. (500 кр.)', req: () => g().credits >= 500, effect: () => { g().removeItem('credits', 500); g().addItem('keycard', 1); g().setFlag('lenzKeycard', true); g().notify('Получено: Ключ-карта «Ω-3»', 'good'); }, next: END },
+        bye('Не надо.'),
+      ] },
     },
   },
 

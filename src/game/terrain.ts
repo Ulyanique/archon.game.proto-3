@@ -1,4 +1,5 @@
 import { fbm, hash2, hashInt, lerp, mulberry32, pick, smoothstep } from './noise';
+import { pickArchetype, settlementName, fillArchetype, type ArchetypeId } from './settlements';
 
 export const CHUNK = 64;
 export const SEG = 32;
@@ -26,6 +27,8 @@ export interface ExtraSpec {
 export interface Area {
   id: string; name: string; kind: 'settlement' | 'bunker' | 'ruin' | 'vault'; x: number; z: number; y: number;
   radius: number; flat: number; fade: number; start?: boolean; powered: boolean;
+  /** Архетип процедурного поселения; у рукописных областей отсутствует. */
+  archetype?: ArchetypeId;
   buildings: BuildingSpec[]; npcs: NpcSpec[]; lamps: { x: number; z: number }[]; containers: ContainerSpec[];
   terminals: TerminalSpec[]; props: PropSpec[]; enemies: EnemySpec[]; extras: ExtraSpec[];
 }
@@ -43,9 +46,6 @@ function rawHeight(x: number, z: number): number {
   return 26 * fbm(x * 0.005, z * 0.005, 4) + 3.2 * fbm(x * 0.03 + 9, z * 0.03, 3) + 130 * m * m + 1.2 * fbm(x * 0.15, z * 0.15, 2);
 }
 
-const NAMES_A = ['Ржавый', 'Тихий', 'Глухой', 'Серый', 'Железный', 'Дальний', 'Кислый', 'Старый', 'Вечный', 'Бетонный', 'Тёмный', 'Сухой'];
-const NAMES_B = ['Шлюз', 'Узел', 'Редут', 'Причал', 'Тупик', 'Склад', 'Ангар', 'Перегон', 'Террикон', 'Отстойник', 'Кластер', 'Двор'];
-const PEOPLE = ['Бодрый Стёпа', 'Кира Вент', 'Лёва Клапан', 'Марфа Рельс', 'Дед Анод', 'Нина Пайка', 'Гоша Фаза', 'Петрович', 'Зоя Контур', 'Рустам Болт', 'Ада Трос', 'Филин', 'Мотя Реле'];
 const LOOT_POOL = ['scrap_metal', 'wire', 'ammo_9mm', 'ammo_545', 'ammo_12g', 'ammo_762', 'energy_cell', 'medkit', 'bandage', 'ration', 'water', 'circuit', 'stim', 'canned', 'credits'];
 
 export function lootFor(rng: () => number, tier: number) {
@@ -171,31 +171,10 @@ function genArea(i: number, j: number): Area | null {
   if (!inStart && hash2(i, j, 5) < 0.55) {
     const rng = mulberry32(hashInt(i, j, 77));
     const x = i * CELL + CELL / 2 + (rng() - 0.5) * 120, z = j * CELL + CELL / 2 + (rng() - 0.5) * 120;
-    const name = pick(rng, NAMES_A) + ' ' + pick(rng, NAMES_B);
     const id = 'gen_' + key;
-    const a = mkArea({ id, name, kind: 'settlement', x, z, radius: 52, flat: 40, fade: 78, powered: rng() > 0.3 });
-    const n = 4 + Math.floor(rng() * 3);
-    const kinds: BuildingSpec['kind'][] = ['house', 'shop', 'workshop', 'clinic', 'house', 'storage'];
-    const rot = rng() * 6.28;
-    for (let k = 0; k < n; k++) {
-      const ang = rot + (k / n) * Math.PI * 2, r = 22 + rng() * 6;
-      const bx = Math.round(x + Math.cos(ang) * r), bz = Math.round(z + Math.sin(ang) * r);
-      const w = 8 + Math.floor(rng() * 4), d = 7 + Math.floor(rng() * 4);
-      const dx = x - bx, dz = z - bz;
-      const side: Side = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'px' : 'nx') : dz > 0 ? 'pz' : 'nz';
-      const kind = kinds[k % kinds.length];
-      a.buildings.push({ id: id + '_b' + k, kind, name: kind, x: bx, z: bz, w, d, h: 3.4 + rng() * 1.2, gaps: [{ side, off: 0, w: 2.4, h: 2.7, kind: 'open' }] });
-      const ix = bx + (side === 'px' ? 2 : side === 'nx' ? -2 : 0), iz = bz + (side === 'pz' ? 2 : side === 'nz' ? -2 : 0);
-      if (k === 1) a.npcs.push({ id: id + '_trader', name: pick(rng, PEOPLE), role: 'Торговец', x: bx, z: bz, dialogue: 'gen_trader', trader: 'general', look: { cloth: 0x6a4a30, skin: 0xb89478 } });
-      else if (k === 3) a.npcs.push({ id: id + '_medic', name: pick(rng, PEOPLE), role: 'Врач', x: bx, z: bz, dialogue: 'gen_citizen', trader: 'medical', look: { cloth: 0xaaaaa0, skin: 0xb89478 } });
-      else if (k === 0) a.terminals.push({ id: id + '_term', x: ix, z: iz, ry: 0, content: 'proc:' + hashInt(i, j, 3) });
-      if (k === 2) a.containers.push({ id: id + '_loc', name: 'Шкафчик', x: bx + 2, z: bz + 2, ry: 0, lock: rng() < 0.4 ? 25 + Math.floor(rng() * 40) : 0, loot: lootFor(rng, 1) });
-    }
-    a.npcs.push({ id: id + '_guard', name: pick(rng, PEOPLE), role: 'Охрана', x: x + 6, z: z + 6, dialogue: 'gen_guard', look: { cloth: 0x3a4a3a, skin: 0xb89478 }, faction: 'obshchina' });
-    a.npcs.push({ id: id + '_cit', name: pick(rng, PEOPLE), role: 'Житель', x: x - 6, z: z + 3, dialogue: 'gen_citizen', look: { cloth: 0x5a5a48, skin: 0xb89478 } });
-    a.extras.push({ id: id + '_gen', kind: 'generator', x, z, ry: 0 });
-    for (let k = 0; k < 4; k++) a.lamps.push({ x: x + Math.cos(k * 1.57 + 0.7) * 12, z: z + Math.sin(k * 1.57 + 0.7) * 12 });
-    a.props.push({ id: id + '_pc', kind: 'crate', x: x + 3, z: z + 8, ry: 0.2 }, { id: id + '_pb', kind: 'barrel', x: x - 4, z: z - 8, ry: 0 });
+    const archetype = pickArchetype(rng());
+    const a = mkArea({ id, name: settlementName(archetype, rng), kind: 'settlement', x, z, radius: 52, flat: 40, fade: 78, powered: true });
+    fillArchetype(a, archetype, rng, lootFor);
     res = a;
   }
   genCache.set(key, res);
@@ -342,4 +321,35 @@ export function chunkSpec(cx: number, cz: number): ChunkSpec {
 
 export function areaById(id: string): Area | undefined {
   return FIXED.find((a) => a.id === id);
+}
+
+/**
+ * Материал пола под точкой — для звука шагов и эффектов.
+ * Внутри поселений и комплексов пол бетонный, в руинах — металл/щебень,
+ * на склонах и в низинах — трава или вода. Стоит дёшево: только сравнение координат.
+ */
+export type Surface = 'concrete' | 'metal' | 'dirt' | 'grass' | 'water';
+export function surfaceAt(x: number, z: number): Surface {
+  const raw = rawHeight(x, z);
+  const h = heightAt(x, z);
+  // вода: низины у базового уровня рельефа
+  if (h < 2.2 && Math.abs(h - raw) < 1.5) return 'water';
+  for (const a of FIXED) {
+    if (Math.hypot(a.x - x, a.z - z) < a.flat) {
+      return a.kind === 'ruin' || a.kind === 'vault' ? 'metal' : 'concrete';
+    }
+  }
+  const i = Math.floor(x / CELL), j = Math.floor(z / CELL);
+  for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+    const a = genArea(i + di, j + dj);
+    if (a && Math.hypot(a.x - x, a.z - z) < a.flat) {
+      // распаханные поля, шахтная пыль и развалины — грунт, не бетон
+      return (a.archetype === 'deadnode' || a.archetype === 'farm' || a.archetype === 'mining') ? 'dirt' : 'concrete';
+    }
+  }
+  // склоны: крутизна по конечным разностям
+  const d = 1.5;
+  const slope = Math.hypot(heightAt(x + d, z) - heightAt(x - d, z), heightAt(x, z + d) - heightAt(x, z - d)) / (2 * d);
+  if (slope > 0.35) return 'dirt';
+  return 'grass';
 }

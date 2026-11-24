@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Physics, RAPIER } from './physics';
 import { ctx, newWorldState } from './ctx';
+import { exposurePerSecond, sicknessDamage, nearestZone, RAD_SICK_AT, RAD_CRITICAL_AT } from './radiation';
+import { wearPerShot, dmgFactor, jamChance } from './durability';
 import { useGame, useHud, isUiOpen, type Character } from './store';
 import { ITEMS, type WeaponStats } from './data';
 import { ChunkManager } from './world';
@@ -9,8 +11,10 @@ import { Actor } from './actor';
 import { Prop } from './entities';
 import { Combat } from './combat';
 import { AudioManager } from './audio';
-import { makeSky, Particles, skyAt, shared, mats } from './gfx';
-import { heightAt, areasNear, type Area } from './terrain';
+import { makeSky, Particles, skyAt, shared, mats, glowMaterial } from './gfx';
+import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
+import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
+import { newRecoil, addRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
 import { getDialogue, RADIO_LINES } from './content';
@@ -36,6 +40,9 @@ export class Engine {
   playerBody!: RAPIER.RigidBody; playerCol!: RAPIER.Collider; halfH = 0.45; crouched = false; grounded = false; coyote = 0; jumpBuf = 0; prevVy = 0; airVy = 0;
   yaw = 0; pitch = 0; stamina = 100; sprinting = false; eyeH = 1.55; speedNow = 0; stepDist = 0; alive = true; flashOn = false; aim = false; aimT = 0;
   prevP = V(); curP = V(); eye = V(); fwd = V(0, 0, -1); kick = 0; bloom = 0; bob = 0; hurtT = 0;
+  // камера: фаза покачивания привязана к пройденному расстоянию, а не ко времени
+  bobDist = 0; roll = 0; landT = 99; landVy = 0; strafeT = 0; prevYaw = 0; yawVel = 0;
+  recoil = newRecoil(); sinceShot = 99;
   // ввод
   keys = new Set<string>(); fireHeld = false; fireClick = false; padPrev: boolean[] = []; locked = false; interactT = 0; target: any = null; propHint: Prop | null = null;
   // оружие
@@ -45,7 +52,9 @@ export class Engine {
   tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0 };
   // мир
   clock = 0; hudT = 0; senseT = 0; threat = 0; threatSmooth = 0; areaName = ''; curArea: Area | null = null; loose = 0; fpsAcc = 0; fpsN = 0; fpsShown = 0;
-  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; contextLost = false; shakeV = V();
+  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; contextLost = false; shakeV = V();
+  /** микро-замедление времени на попадании: главный источник «дорогого» ощущения стрельбы */
+  hitStop = 0;
 
   constructor() {
     bus.on('door:unlock', (id: string) => { const d = ctx.doors.get(id); if (d) { d.unlock(); d.toggle(true); } });
@@ -77,7 +86,14 @@ export class Engine {
     window.addEventListener('mousemove', (e) => this.onMove(e));
     window.addEventListener('wheel', (e) => this.onWheel(e), { passive: true });
     window.addEventListener('contextmenu', (e) => { if (useGame.getState().phase === 'playing') e.preventDefault(); });
-    window.addEventListener('beforeunload', (ev) => { if (useGame.getState().phase === 'playing' && this.alive) { ev.preventDefault(); ev.returnValue = ''; } });
+    // Предупреждение о закрытии вкладки: только при активной игре, включённом автозахвате
+    // и если игрок сам не отключил его в настройках (иначе браузер «не отпускает» страницу).
+    window.addEventListener('beforeunload', (ev) => {
+      const st = useGame.getState();
+      if (st.phase === 'playing' && this.alive && st.settings.autosave && this.playTime > 60) {
+        ev.preventDefault(); ev.returnValue = '';
+      }
+    });
     window.addEventListener('blur', () => { this.keys.clear(); this.fireHeld = false; this.aim = false; });
     document.addEventListener('pointerlockchange', () => this.onLockChange());
     document.addEventListener('visibilitychange', () => { if (document.hidden && useGame.getState().phase === 'playing' && this.alive && useGame.getState().settings.autosave) this.save('auto'); });
@@ -120,7 +136,8 @@ export class Engine {
     ctx.hasPerk = (id: string) => useGame.getState().hasPerk(id);
     ctx.critChance = () => 0.03 + useGame.getState().character.special.LCK * 0.012;
     ctx.notify = (t: string, k?: any) => useGame.getState().notify(t, k);
-    ctx.hitMark = (big: boolean) => useHud.setState({ hitMark: big ? 2 : 1 });
+    ctx.hitMark = (big: boolean, kind?: 'hit' | 'head' | 'kill' | 'armor', critical?: boolean) =>
+      useHud.setState({ hitMark: big ? 2 : 1, hitKind: kind ?? 'hit', critical: !!critical });
     ctx.removeProp = (p: Prop, rec: boolean) => this.removeProp(p, rec);
     ctx.spawnDebris = (pos: THREE.Vector3) => this.spawnDebris(pos);
     ctx.player = { pos: this.curP, eye: this.eye, fwd: this.fwd, alive: true, crouch: false, sprint: false, speed: 0, stealth: 0, flashlight: false };
@@ -320,6 +337,8 @@ export class Engine {
   // ======================= ГЛАВНЫЙ ЦИКЛ =======================
   timeScale(): number {
     if (isUiOpen() || !this.alive) return 0;
+    // хитстоп: короткое почти-замирание, чтобы попадание «читалось» телом, а не только цифрой
+    if (this.hitStop > 0) return 0.12;
     if (!this.tact.on) return 1;
     if (this.tact.phase === 'enemy') return 1;
     return this.tact.act > 0 || !this.grounded || (this.moveIntent && this.tact.ap > 0) ? 1 : 0;
@@ -341,6 +360,7 @@ export class Engine {
     const pad = this.pollPad(real);
     const ts = this.timeScale();
     const dt = real * ts;
+    if (this.hitStop > 0) this.hitStop = Math.max(0, this.hitStop - real);
     // тактика: таймеры реального времени
     if (this.tact.on) {
       if (this.tact.act > 0) this.tact.act -= real;
@@ -402,6 +422,30 @@ export class Engine {
       else if (hp < G.maxHp() && hunger < 70 && thirst < 70) hp = Math.min(G.maxHp(), hp + 0.03);
       useGame.setState({ time: (G.time + 1 / 3) % 1440, hunger, thirst, hp });
       if (hp <= 0 && this.alive) this.die();
+      // ---- радиация: дозиметр, заражение, лучевая болезнь ----
+      const suitOn = G.equipped.armor === 'techsuit';
+      const radRate = exposurePerSecond(this.curP.x, this.curP.z, { hasTechsuit: suitOn, survival: G.skill('survival') });
+      useHud.setState({ radRate });
+      if (radRate > 0.004) {
+        G.addRad(radRate); // тик ровно 1 Гц — прирост в рентгенах в секунду
+        if (Math.random() < 0.3 + radRate * 0.4) this.audio.geiger(Math.min(1, 0.4 + radRate * 0.2));
+      }
+      // свежий снапшот: G выше — срез на начало кадра, после addRad устарел
+      const G2 = useGame.getState();
+      if (radRate > 0.004 && !G2.flag('radWarned')) {
+        G2.setFlag('radWarned', true);
+        const zn = nearestZone(this.curP.x, this.curP.z);
+        G2.notify(suitOn
+          ? `Фон держит технокостюм (${zn?.name ?? 'неизвестная зона'}).`
+          : `Счётчик Гейгера трещит! Источник: ${zn?.name ?? 'неизвестно'}. Нужен технокостюм или быстрый уход.`, 'bad');
+      }
+      const radNow = G2.rad;
+      if (radNow >= RAD_SICK_AT) {
+        this.radHurtT -= 1;
+        if (this.radHurtT <= 0) { this.damagePlayer(sicknessDamage(radNow), 'radiation'); this.radHurtT = 3; }
+        if (!G2.flag('radStage55')) { G2.setFlag('radStage55', true); G2.notify('Горечь во рту, тремор пальцев. Нужен антирад или медик.', 'bad'); }
+        if (radNow >= RAD_CRITICAL_AT && !G2.flag('radStage85')) { G2.setFlag('radStage85', true); G2.notify('Вас лихорадит и бросает в жар. Это лучевая болезнь — срочно к медицине.', 'bad'); }
+      } else this.radHurtT = 0;
       this.autosaveT += 1;
       if (this.autosaveT > 240 && G.settings.autosave && !this.tact.on && this.threat < 1) { this.autosaveT = 0; this.save('auto'); }
     }
@@ -435,6 +479,7 @@ export class Engine {
     if (!this.grounded) { this.airVy = Math.min(this.airVy, v.y); }
     if (this.grounded && !was) {
       const impact = -this.airVy;
+      this.landT = 0; this.landVy = Math.max(0, impact);
       if (impact > 9) {
         const dmg = (impact - 9) * 7 * (G.hasPerk('survivor') ? 0.5 : 1) * (1 - G.character.special.END * 0.03);
         this.damagePlayer(dmg, 'fall');
@@ -458,6 +503,7 @@ export class Engine {
     const tactBlock = this.tact.on && (this.tact.phase !== 'player' || this.tact.ap <= 0);
     if (tactBlock) { ix = 0; iz = 0; }
     this.moveIntent = ix !== 0 || iz !== 0;
+    this.strafeT = smoothTo(this.strafeT, ix, 8, h);
     const len = Math.hypot(ix, iz);
     if (len > 1) { ix /= len; iz /= len; }
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
@@ -485,7 +531,14 @@ export class Engine {
     this.speedNow = hs;
     if (this.tact.on && this.tact.phase === 'player' && this.grounded) this.tact.ap = Math.max(0, this.tact.ap - hs * h * 0.5);
     if (this.sprinting) this.stamina = Math.max(0, this.stamina - 15 * h); else this.stamina = Math.min(100, this.stamina + (12 + G.character.special.END) * h * (hs < 0.5 ? 1.4 : 1));
-    if (this.grounded && hs > 1) { this.stepDist += hs * h; if (this.stepDist > (this.sprinting ? 2.2 : 1.7)) { this.stepDist = 0; this.audio.step(hs, this.crouched); ctx.noise?.(this.curP, this.sprinting ? 22 : this.crouched ? 3 : 9); } }
+    if (this.grounded && hs > 1) {
+      this.stepDist += hs * h; this.bobDist += hs * h;
+      if (this.stepDist > (this.sprinting ? 2.2 : 1.7)) {
+        this.stepDist = 0;
+        this.audio.step(hs, this.crouched, this.surface());
+        ctx.noise?.(this.curP, this.sprinting ? 22 : this.crouched ? 3 : 9);
+      }
+    }
     // публичный прокси для ИИ
     const p = ctx.player;
     p.alive = this.alive; p.crouch = this.crouched; p.sprint = this.sprinting; p.speed = hs; p.stealth = G.skill('stealth'); p.flashlight = this.flashOn; p.pos = this.curP;
@@ -531,9 +584,12 @@ export class Engine {
     if (wantFire && this.fireT <= 0 && this.swapT <= 0 && this.reloadT <= 0 && !(this.tact.on && this.tact.phase !== 'player')) {
       if (w.kind === 'gun') {
         const mag = id ? G.mags[id] ?? 0 : 0;
-        if (mag <= 0) { this.audio.click(); this.fireT = 0.25; if (G.count(w.ammo) > 0) this.reload(); else if (this.fireClick || !w.auto) G.notify('Нет патронов', 'bad'); }
+        const wear = id ? G.durability[id] ?? 100 : 100;
+        if (wear <= 0) { this.audio.click(); G.notify('Оружие сломано — нужен ремонт на верстаке', 'bad'); this.fireT = 0.5; }
+        else if (wear <= 20 && Math.random() < jamChance(wear)) { this.audio.click(); G.notify('Осечка! Оружие просит ремонта.', 'bad'); this.fireT = 0.8; }
+        else if (mag <= 0) { this.audio.click(); this.fireT = 0.25; if (G.count(w.ammo) > 0) this.reload(); else if (this.fireClick || !w.auto) G.notify('Нет патронов', 'bad'); }
         else if (this.tactCost(w.ap)) this.shootGun(id!, w);
-      } else if (w.kind === 'melee') { if (this.tactCost(w.ap)) this.melee(w); }
+      } else if (w.kind === 'melee') { if (this.tactCost(w.ap)) this.melee(id!, w); }
       else if (w.kind === 'thrown' && id && G.count(id) > 0) { if (this.tactCost(w.ap)) this.throwGrenade(id, w); }
     }
     // фонарик / FOV
@@ -573,29 +629,33 @@ export class Engine {
 
   shootGun(id: string, w: WeaponStats) {
     const G = useGame.getState();
-    G.setMag(id, (G.mags[id] ?? 0) - 1);
+    G.setMag(id, Math.max(0, (G.mags[id] ?? 0) - 1));
+    const wear = G.durability[id] ?? 100;
+    G.wearWeapon(id, wearPerShot(w));
     this.fireT = 60 / w.rpm;
     const o = this.camera.position.clone();
     const dir0 = this.lookDir();
     const spread = this.effectiveSpread(w) * Math.PI / 180;
+    const wearMul = dmgFactor(wear);
     const right = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = V().crossVectors(right, dir0).normalize();
     for (let i = 0; i < w.pellets; i++) {
       const r = Math.sqrt(Math.random()) * spread, a = Math.random() * 6.283;
       const d = dir0.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
       const origin = o.clone().addScaledVector(d, 0.5).addScaledVector(right, 0.12).addScaledVector(up, -0.1);
       // выстрел от прицела, но трассер из дула
-      this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: 1 });
+      this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: wearMul });
       void origin;
     }
     this.audio.shot(undefined, w.snd, !!w.energy);
     this.kick += w.recoil * 0.9 * (this.aim ? 0.6 : 1); this.vmKick = 1; this.bloom += 1.2 * w.recoil;
-    this.pitch += w.recoil * 0.0055 * (1 + (Math.random() - 0.5)); this.yaw += (Math.random() - 0.5) * 0.004 * w.recoil;
+    addRecoil(this.recoil, w.recoil, this.aim);
+    this.sinceShot = 0;
     this.fx.emit(o.clone().addScaledVector(dir0, 0.9), w.energy ? (w.color ?? 0x66ffcc) : 0xffc060, 6, 3, 0.12, 0, dir0);
     this.combat.light.position.copy(o).addScaledVector(dir0, 1.2); this.combat.light.intensity = Math.max(this.combat.light.intensity, 6); this.combat.light.color.set(w.energy ? 0x66ffcc : 0xffa050);
     if ((G.mags[id] ?? 1) - 0 <= 0 && G.count(w.ammo) > 0) setTimeout(() => this.reload(), 150);
   }
 
-  melee(w: WeaponStats) {
+  melee(id: string, w: WeaponStats) {
     const G = useGame.getState();
     if (this.meleeT > 0) return;
     this.meleeT = 60 / w.rpm; this.fireT = 60 / w.rpm; this.vmKick = 1.5;
@@ -604,7 +664,9 @@ export class Engine {
     const skill = G.skill(w.skill) / 100;
     this.audio.click();
     if (!hit) return;
-    const dmg = w.dmg * (1 + G.character.special.STR * 0.06) * (0.6 + skill * 0.7);
+    const wear = G.durability[id] ?? 100;
+    G.wearWeapon(id, wearPerShot(w)); // изнашивается только попадание, не взмахи в воздух
+    const dmg = w.dmg * (1 + G.character.special.STR * 0.06) * (0.6 + skill * 0.7) * dmgFactor(wear);
     const ref = hit.ref;
     const imp = d.clone().multiplyScalar(w.bm * 9 * (0.7 + G.character.special.STR * 0.07));
     if (ref?.type === 'actor') { const a = ref.obj as Actor; a.damage(dmg, a.partAt(hit.point), 'player', d); if (!a.dead) a.push(imp, 0.5); }
@@ -633,6 +695,7 @@ export class Engine {
   reload() {
     const G = useGame.getState(); const { id, w } = this.weapon();
     if (!id || w.kind !== 'gun' || this.reloadT > 0) return;
+    clearRecoil(this.recoil);
     const cur = G.mags[id] ?? 0;
     if (cur >= w.mag) return;
     if (G.count(w.ammo) < 1) { G.notify('Нет патронов', 'bad'); return; }
@@ -854,16 +917,55 @@ export class Engine {
     ctx.props.set(p.id, p);
   }
 
+  /**
+   * Хитстоп на попадании. Замедление пропорционально значимости события:
+   * обычное попадание почти не заметно, попадание в голову и убийство — заметно.
+   * В тактическом режиме хитстоп выключен: он ломает пошаговый ритм.
+   */
+  /** Системная настройка «уменьшить движение»: уважаем её без дополнительных вопросов. */
+  reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Множитель покачивания: настройка игрока × системное ограничение. */
+  bobScale(): number {
+    const v = useGame.getState().settings.bob;
+    return this.reducedMotion ? Math.min(0.25, v) : Math.max(0, v ?? 1);
+  }
+  /** Множитель тряски: 0 полностью выключает, reduced-motion режет вдвое. */
+  shakeScale(): number {
+    const v = useGame.getState().settings.shake;
+    return this.reducedMotion ? Math.min(0.4, v) : Math.max(0, v ?? 1);
+  }
+
+  /** Материал пола кэшируется по клетке 2 м: surfaceAt дешевле считать не каждый шаг. */
+  surfaceCacheKey = ''; surfaceCacheVal: Surface = 'dirt';
+  surface(): Surface {
+    const key = (Math.round(this.curP.x / 2) | 0) + ':' + (Math.round(this.curP.z / 2) | 0);
+    if (key !== this.surfaceCacheKey) { this.surfaceCacheKey = key; this.surfaceCacheVal = surfaceAt(this.curP.x, this.curP.z); }
+    return this.surfaceCacheVal;
+  }
+
+  hitStopFor(kind: 'body' | 'head' | 'kill' | 'explosion') {
+    if (this.tact.on) return;
+    const dur = kind === 'kill' ? 0.09 : kind === 'head' ? 0.06 : kind === 'explosion' ? 0.12 : 0.028;
+    this.hitStop = Math.max(this.hitStop, dur);
+  }
+
   damagePlayer(amount: number, src: string, from?: THREE.Vector3) {
     if (!this.alive || amount <= 0) return;
     const G = useGame.getState();
     const armor = G.equipped.armor ? ITEMS[G.equipped.armor]?.armor ?? 0 : 0;
-    const dmg = src === 'fall' || src === 'shock' ? amount : amount * (1 - armor);
+    const dmg = src === 'fall' || src === 'shock' || src === 'radiation' ? amount : amount * (1 - armor); // радиация — внутренние повреждения, броня не помогает
     G.setHp(G.hp - dmg);
     this.hurtT = 1; this.shakeV.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0);
-    useHud.setState({ hurt: Math.min(1, dmg / 30 + 0.3) });
+    // направление урона в системе координат взгляда: 0° — спереди, 90° — справа, ±180° — сзади
+    let dmgDir: number | null = null;
+    if (from) {
+      const dx = from.x - this.camera.position.x, dz = from.z - this.camera.position.z;
+      const fwdX = -Math.sin(this.yaw), fwdZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw), rightZ = -Math.sin(this.yaw);
+      dmgDir = (Math.atan2(dx * rightX + dz * rightZ, dx * fwdX + dz * fwdZ) * 180) / Math.PI;
+    }
+    useHud.setState({ hurt: Math.min(1, dmg / 30 + 0.3), hurtDir: dmgDir });
     this.audio.hurt();
-    void from;
     if (useGame.getState().hp <= 0) this.die();
   }
   die() {
@@ -880,6 +982,7 @@ export class Engine {
     const key = id ?? 'unarmed';
     if (!force && key === this.vmId) return;
     this.vmId = key;
+    clearRecoil(this.recoil);
     while (this.vm.children.length) this.vm.remove(this.vm.children[0]);
     const dark = mats.black, acc = mats.amber, metal = mats.metal;
     const add = (m: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); this.vm.add(b); return b; };
@@ -905,26 +1008,41 @@ export class Engine {
     // игрок -> камера
     const px = this.prevP.x + (this.curP.x - this.prevP.x) * a, py = this.prevP.y + (this.curP.y - this.prevP.y) * a, pz = this.prevP.z + (this.curP.z - this.prevP.z) * a;
     const feet = py - (this.halfH + 0.35);
+    // --- высота глаз: сглаживание по времени, а не по кадрам ---
     const target = this.crouched ? 1.08 : 1.58;
-    this.eyeH += (target - this.eyeH) * Math.min(1, real * 12);
-    this.bob += this.grounded ? this.speedNow * real * (this.sprinting ? 1.6 : 1.3) : 0;
-    const bobY = this.grounded && this.speedNow > 0.5 ? Math.sin(this.bob * 2.4) * 0.035 * Math.min(1, this.speedNow / 4) : 0;
-    const bobX = this.grounded && this.speedNow > 0.5 ? Math.cos(this.bob * 1.2) * 0.02 * Math.min(1, this.speedNow / 4) : 0;
+    this.eyeH = smoothTo(this.eyeH, target, 12, real);
+    // --- покачивание: фаза от пройденного пути, шаг совпадает со звуком ---
+    const bobAmp = (this.grounded ? Math.min(1, this.speedNow / 4) : 0) * this.bobScale();
+    const bob = bobOffset(this.bobDist, this.sprinting ? 2.2 : 1.7, bobAmp);
+    // --- приземление: короткий провал камеры, сила зависит от скорости падения ---
+    this.landT += real;
+    const landDipV = landDip(this.landVy, this.landT);
+    // --- поворот: крен от угловой скорости, как в HL2 ---
+    const yawRate = real > 0 ? (this.yaw - this.prevYaw) / real : 0;
+    this.prevYaw = this.yaw;
+    this.yawVel = smoothTo(this.yawVel, yawRate, 18, real);
+    this.roll = smoothTo(this.roll, leanRoll(this.yawVel, this.strafeT, this.grounded), 10, real);
     const cam = this.camera;
-    cam.position.set(px + bobX, feet + this.eyeH + bobY, pz);
-    if (this.combat.shake > 0 || this.hurtT > 0) { const s = this.combat.shake * 0.12 + this.hurtT * 0.02; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; }
+    cam.position.set(px + bob.x, feet + this.eyeH + bob.y + landDipV, pz);
+    if (this.combat.shake > 0 || this.hurtT > 0) { const s = (this.combat.shake * 0.12 + this.hurtT * 0.02) * this.shakeScale(); cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; }
     this.hurtT = Math.max(0, this.hurtT - real * 2);
+    // --- отдача: возврат и «дыхание» прицела ---
+    this.sinceShot += real;
+    stepRecoil(this.recoil, real, this.sinceShot);
+    const breath = breathSway(this.playTime, 1 - this.stamina / 100, this.aimT);
     const hud = useHud.getState();
     if (hud.hurt > 0) useHud.setState({ hurt: Math.max(0, hud.hurt - real * 1.5) });
     cam.rotation.order = 'YXZ';
-    cam.rotation.y = this.yaw; cam.rotation.x = this.pitch + this.kick * 0.01; cam.rotation.z = -bobX * 0.5 + this.shakeV.x * this.hurtT;
+    const aimPitch = this.pitch + this.kick * 0.01 + this.recoil.pitch + breath.pitch;
+    const aimYaw = this.yaw + this.recoil.yaw + breath.yaw;
+    cam.rotation.y = aimYaw; cam.rotation.x = aimPitch; cam.rotation.z = bob.roll + this.roll + this.shakeV.x * this.hurtT;
     this.eye.copy(cam.position);
     this.fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     // viewmodel
     const sway = this.speedNow * 0.002;
     const dip = this.reloadT > 0 ? 0.25 : 0;
-    this.vm.position.set(0.2 - this.aimT * 0.2 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06);
-    this.vm.rotation.set(this.vmKick * 0.08 + (this.reloadT > 0 ? 0.6 : 0), 0, 0);
+    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.6 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06);
+    this.vm.rotation.set(this.vmKick * 0.08 + (this.reloadT > 0 ? 0.6 : 0), 0, -this.roll * 1.6 - bob.roll * 0.5);
     // interpolate dynamics
     for (const p of ctx.props.values() as Iterable<Prop>) p.render(a);
     for (const ac of ctx.actors as Set<Actor>) ac.render(a);
@@ -941,7 +1059,12 @@ export class Engine {
     this.mgr.update(cam.position.x, cam.position.z, 1);
     // HUD, сенсоры
     this.senseT -= real;
-    if (this.senseT <= 0) { this.senseT = 0.12; this.target = this.findTarget(); this.updateThreatAndArea(G); }
+    if (this.senseT <= 0) {
+      this.senseT = 0.12; this.target = this.findTarget(); this.updateThreatAndArea(G);
+      // индикатор скрытности: если никто рядом не публиковал осведомлённость — плавно гасим
+      const aw = ctx.awareness ?? 0;
+      ctx.awareness = aw > 0.02 ? aw * 0.75 : 0;
+    }
     this.hudT2 += real;
     if (this.hudT2 > 0.1) { this.hudT2 = 0; this.publishHud(G); }
     // аудио
@@ -987,6 +1110,7 @@ export class Engine {
       for (const l of ctx.lamps) {
         let mode = cache.get(l.area); if (!mode) { mode = this.lampMode(l.area); cache.set(l.area, mode); }
         l.bulb.material = mode === 'on' ? mats.lampOn : mode === 'emerg' ? mats.lampEmerg : mats.lampOff;
+        if (l.glow) { l.glow.visible = mode !== 'off'; if (mode !== 'off') l.glow.material = glowMaterial(mode === 'on' ? 'on' : 'emerg'); }
         if (mode === 'off') continue;
         const d = l.pos.distanceToSquared(cam);
         if (d < 55 * 55) cands.push({ l, d, mode });
@@ -1020,6 +1144,12 @@ export class Engine {
     for (const a of areas) { const d = Math.hypot(a.x - this.curP.x, a.z - this.curP.z); if (d < a.radius && d < bd) { bd = d; best = a; } }
     for (const a of areas) { if (Math.hypot(a.x - this.curP.x, a.z - this.curP.z) < a.radius * 1.2 && !G.discovered.includes(a.id)) { G.discover(a.id); G.notify(`Открыто новое место: ${a.name}`, 'good'); G.giveXp(25, 'исследование'); } }
     if (best?.id !== this.curArea?.id) { this.curArea = best; this.areaName = best?.name ?? ''; if (best) G.notify(best.name); }
+    // репутация Эйдос ≥ 50: дроны Ω-3 признают вас «обслуживающим персоналом» (как перепрошивка, но заслуженно)
+    if (best?.id === 'omega3' && !G.flag('eidosTrusted') && useGame.getState().rep.eidos >= 50) {
+      G.setFlag('eidosTrusted', true);
+      ctx.machinesFriendly = true; ctx.ws.misc.machinesFriendly = true;
+      G.notify('Ω-3: машины сверяют вас со списком. Вы… в списке.', 'good');
+    }
     // событие: вход в подстанцию
     if (G.quests.darkgrid && !G.flag('enteredOmega') && best?.id === 'omega3' && this.curP.distanceTo(V(best.x, this.curP.y, best.z)) < 5) { G.setFlag('enteredOmega', true); G.giveXp(80, 'проникновение на Ω-3'); }
   }
@@ -1040,7 +1170,9 @@ export class Engine {
         if (a.dead || a.faction !== 'hostile') continue;
         const c = a.chestPos(); const d = c.distanceTo(this.camera.position); if (d > 70) continue;
         const p = c.clone().project(this.camera); if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
-        targets.push({ x: (p.x * 0.5 + 0.5) * 100, y: (-p.y * 0.5 + 0.5) * 100, name: a.name, hp: a.hp / a.maxHp, chance: Math.max(2, Math.min(98, Math.round(100 * Math.min(1, 0.32 / (d * Math.tan(spread) + 0.12))))) });
+        // цель пересчитывается 10 раз/с — переиспользуем объект, чтобы не мусорить в GC
+        const hitChance = Math.round(100 * Math.min(1, 0.32 / (d * Math.tan(spread) + 0.12)));
+        targets.push({ x: (p.x * 0.5 + 0.5) * 100, y: (-p.y * 0.5 + 0.5) * 100, name: a.name, hp: a.hp / a.maxHp, chance: Math.max(2, Math.min(98, hitChance)) });
       }
     }
     const markers: any[] = [];
@@ -1059,9 +1191,9 @@ export class Engine {
       px: this.curP.x, pz: this.curP.z, py: this.curP.y, tactical: this.tact.on, ap: Math.round(this.tact.ap * 10) / 10, maxAp: this.tact.maxAp, phase: this.tact.phase,
       targets, locked: this.locked, reloading: this.reloadT > 0, flash: this.flashOn, area: this.areaName, markers, enemies, fps: this.fpsShown, chunks: this.mgr.count,
       bodies: this.physics.world.bodies.len(), held: this.heldProp ? 'объект' : null, speed: this.speedNow,
+      stamina: this.stamina, awareness: ctx.awareness ?? 0,
       hitMark: Math.max(0, useHud.getState().hitMark - 1),
     });
-    useGame.setState({ stamina: this.stamina });
   }
 }
 

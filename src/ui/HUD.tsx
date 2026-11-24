@@ -1,11 +1,14 @@
 import { useEffect, useRef } from 'react';
-import { useGame, useHud } from '@/game/store';
+import { useShallow } from 'zustand/react/shallow';
+import { useGame, useHud, type HitKind } from '@/game/store';
 import { ITEMS } from '@/game/data';
 import { QUESTS } from '@/game/content';
 import { areasNear } from '@/game/terrain';
 import { Bar } from './kit';
 import { cn } from '@/utils/cn';
 import { engine } from '@/game/engine';
+import { radBand } from '@/game/radiation';
+import { wearBand } from '@/game/durability';
 
 const fmtTime = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 const bearing = (dx: number, dz: number) => ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
@@ -15,7 +18,7 @@ function Compass() {
   const heading = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
   const pos = (b: number) => { let d = ((b - heading + 540) % 360) - 180; return d; };
   const ticks: { b: number; l: string }[] = [];
-  for (let b = 0; b < 360; b += 15) ticks.push({ b, l: b % 90 === 0 ? ['С', 'В', 'Ю', 'З'][b / 90] : b % 45 === 0 ? String(b) : '' });
+  for (let b = 0; b < 360; b += 15) ticks.push({ b, l: b % 90 === 0 ? ['С', 'В', 'Ю', 'З'][b / 90] : '' });
   const x = (d: number) => `${50 + (d / 130) * 100}%`;
   return (
     <div className="pointer-events-none absolute left-1/2 top-3 h-8 w-[420px] max-w-[50vw] -translate-x-1/2 overflow-hidden border-y border-[#2a3630] bg-black/40 text-[11px]">
@@ -55,9 +58,58 @@ function Minimap() {
   return <canvas ref={ref} width={150} height={150} className="rounded-full" />;
 }
 
+
+/**
+ * Хитмаркер. Вид попадания читается мгновенно, без текста:
+ * обычное — четыре коротких штриха, голова — крупнее и жёлтым,
+ * убийство — крест и красный, броня — ромб (попадание прошло, но урона мало).
+ */
+function HitMark({ kind, big, critical }: { kind: HitKind; big: boolean; critical: boolean }) {
+  const color = kind === 'kill' ? '#ff3b2f' : kind === 'head' ? '#ffcf4a' : kind === 'armor' ? '#9fb4c8' : '#e8e2d0';
+  const size = big ? 34 : 22;
+  const thick = big ? 3 : 2;
+  const anim = kind === 'kill' ? 'hitmark-kill 0.45s ease-out forwards' : 'hitmark 0.32s ease-out forwards';
+  if (kind === 'armor') {
+    return (
+      <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ animation: anim }}>
+        <div style={{ width: size * 0.6, height: size * 0.6, border: `${thick}px solid ${color}`, transform: 'rotate(45deg)', opacity: 0.9 }} />
+      </div>
+    );
+  }
+  const arm = (rot: number) => (
+    <div
+      key={rot}
+      style={{
+        position: 'absolute', left: '50%', top: '50%', width: thick, height: size * 0.34,
+        background: color, borderRadius: 1,
+        transform: `translate(-50%,-50%) rotate(${rot}deg) translateY(${-size * 0.3}px)`,
+        boxShadow: critical ? `0 0 6px ${color}` : 'none',
+      }}
+    />
+  );
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: size, height: size, animation: anim }}>
+      {[45, 135, 225, 315].map(arm)}
+      {kind === 'kill' && <div style={{ position: 'absolute', inset: -6, border: `1px solid ${color}`, borderRadius: '50%', opacity: 0.5 }} />}
+    </div>
+  );
+}
+
 export function HUD() {
-  const hud = useHud();
-  const g = useGame();
+  // Точечные подписки: движок пишет HUD 10 раз в секунду, и при подписке на весь стор
+  // React перерисовывал бы всё дерево HUD на каждое обновление (включая миникарту).
+  const hud = useHud(useShallow((x) => ({
+    yaw: x.yaw, px: x.px, pz: x.pz, tactical: x.tactical, hurt: x.hurt, aim: x.aim, hitMark: x.hitMark, hitKind: x.hitKind, critical: x.critical,
+    interact: x.interact, threat: x.threat, phase: x.phase, targets: x.targets, held: x.held,
+    mag: x.mag, reserve: x.reserve, weapon: x.weapon, reloading: x.reloading, flash: x.flash,
+    locked: x.locked, contextLost: x.contextLost, area: x.area, fps: x.fps, chunks: x.chunks, bodies: x.bodies,
+    stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp, hurtDir: x.hurtDir, radRate: x.radRate,
+  })));
+  const g = useGame(useShallow((x) => ({
+    hp: x.hp, hunger: x.hunger, thirst: x.thirst, time: x.time, credits: x.credits, rad: x.rad,
+    equipped: x.equipped, hotbar: x.hotbar, notes: x.notes, settings: x.settings, ui: x.ui, character: x.character,
+    maxHp: x.maxHp, count: x.count, hasPerk: x.hasPerk, quests: x.quests, durability: x.durability,
+  })));
   const s = g.settings;
   const w = g.equipped.weapon ? ITEMS[g.equipped.weapon] : null;
   const maxHp = g.maxHp();
@@ -71,6 +123,24 @@ export function HUD() {
       <div className="vignette absolute inset-0" />
       {hud.tactical && <div className="tact-tint absolute inset-0" />}
       {hud.hurt > 0 && <div className="hurt-vig absolute inset-0" style={{ opacity: hud.hurt }} />}
+      {/* направление урона: дуга у края экрана, повёрнутая к источнику (0° — спереди) */}
+      {hud.hurt > 0.15 && hud.hurtDir !== null && (
+        <div
+          className="absolute left-1/2 top-1/2 h-0 w-0"
+          style={{ transform: `rotate(${hud.hurtDir}deg)` }}
+        >
+          <div
+            className="absolute -translate-x-1/2 rounded-t-full border-t-2 border-x-2"
+            style={{
+              width: 190,
+              height: 62,
+              top: -Math.max(window.innerWidth, window.innerHeight) * 0.42,
+              borderColor: `rgba(216,69,47,${Math.min(0.95, hud.hurt)})`,
+              filter: 'blur(0.3px)',
+            }}
+          />
+        </div>
+      )}
       {lowHp && <div className="hurt-vig pulse2 absolute inset-0 opacity-40" />}
 
       {s.compass && <Compass />}
@@ -90,8 +160,7 @@ export function HUD() {
       {/* верх-право: миникарта */}
       <div className="absolute right-4 top-3 flex flex-col items-end gap-1">
         {s.minimap && <Minimap />}
-        <div className="text-[10px] text-[#5a6a60]">{hud.fps} FPS · чанков {hud.chunks} · тел {hud.bodies}</div>
-        <div className="text-[10px] text-[#5a6a60]">X {Math.round(hud.px)} Z {Math.round(hud.pz)}</div>
+        <div className="text-[9px] text-[#46524a]">{hud.fps} FPS · X {Math.round(hud.px)} Z {Math.round(hud.pz)}</div>
       </div>
 
       {/* уведомления */}
@@ -106,7 +175,24 @@ export function HUD() {
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
           <div className={cn('rounded-full bg-white/80 transition-all', hud.aim ? 'h-1 w-1' : 'h-1.5 w-1.5')} />
           {!hud.aim && <div className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/25" />}
-          {hud.hitMark > 0 && <div className="absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-[#d8452f]" />}
+          {hud.hitMark > 0 && <HitMark kind={hud.hitKind} big={hud.hitMark > 1} critical={hud.critical} />}
+        </div>
+      )}
+      {/* индикатор скрытности: враг заметил вас настолько, насколько заполнен глаз */}
+      {!uiOpen && hud.awareness > 0.04 && (
+        <div className="absolute left-1/2 top-[61%] flex -translate-x-1/2 flex-col items-center gap-1">
+          <div className={cn('h-1.5 w-24 border bg-black/70', hud.awareness > 0.85 ? 'border-[#d8452f]' : hud.awareness > 0.5 ? 'border-[#e3a23c]' : 'border-[#5a6a60]')}>
+            <div
+              className="h-full transition-[width] duration-150"
+              style={{
+                width: `${Math.min(100, hud.awareness * 100)}%`,
+                background: hud.awareness > 0.85 ? '#d8452f' : hud.awareness > 0.5 ? '#e3a23c' : '#5fd9a0',
+              }}
+            />
+          </div>
+          <div className={cn('text-[9px] uppercase tracking-[0.25em]', hud.awareness > 0.85 ? 'text-[#d8452f] pulse2' : 'text-[#7d8a82]')}>
+            {hud.awareness > 0.85 ? 'обнаружены' : hud.awareness > 0.5 ? 'подозревают' : 'замечен'}
+          </div>
         </div>
       )}
       {hud.interact && !uiOpen && (
@@ -127,8 +213,22 @@ export function HUD() {
 
       {/* низ-лево: состояние */}
       <div className="absolute bottom-4 left-4 w-60 space-y-1.5">
+        {g.rad > 1 && (() => {
+          const band = radBand(g.rad);
+          const suit = g.equipped.armor === 'techsuit';
+          const col = band === 'critical' ? '#ff2a1a' : band === 'hot' ? '#d8452f' : '#e3a23c';
+          return (
+            <div className={cn('flex items-center gap-2 border px-2 py-1 text-[9px] uppercase tracking-[0.18em]', band === 'critical' && 'pulse2')} style={{ borderColor: col + '77', background: 'rgba(0,0,0,0.6)', color: col }}>
+              <span aria-hidden className="text-[11px] leading-none">☢</span>
+              <span>{Math.round(g.rad)} рад</span>
+              <div className="h-1.5 w-16 overflow-hidden bg-black/70"><div className="h-full" style={{ width: `${Math.min(100, g.rad)}%`, background: col }} /></div>
+              {hud.radRate > 0.004 && <span className="pulse2">В зоне</span>}
+              {suit && <span className="text-[#6ab0ff]">Костюм</span>}
+            </div>
+          );
+        })()}
         <Bar value={g.hp} max={maxHp} color={lowHp ? '#d8452f' : '#5fd9a0'} label="Здоровье" h={10} />
-        <Bar value={g.stamina} max={100} color="#e3a23c" label="Выносливость" h={6} />
+        <Bar value={hud.stamina} max={100} color="#e3a23c" label="Выносливость" h={6} />
         {(g.hunger > 40 || g.thirst > 40) && <div className="flex gap-2 text-[10px]"><span className="text-[#e3a23c]">Голод {Math.round(g.hunger)}%</span><span className="text-[#6ab0ff]">Жажда {Math.round(g.thirst)}%</span></div>}
         {hud.held && <div className="text-[10px] text-[#e3a23c]">Удерживаете физический объект</div>}
       </div>
@@ -155,6 +255,18 @@ export function HUD() {
         <div className="text-xs uppercase tracking-widest text-[#7d8a82]">{hud.weapon}</div>
         {w?.weapon?.kind === 'gun' && <div className="text-3xl text-[#e8dcc4]">{hud.mag}<span className="text-lg text-[#7d8a82]"> / {hud.reserve}</span></div>}
         {w?.weapon?.kind === 'thrown' && <div className="text-3xl text-[#e8dcc4]">{hud.reserve}</div>}
+        {g.equipped.weapon && (() => {
+          const d = g.durability[g.equipped.weapon!] ?? 100;
+          if (d >= 100) return null;
+          const band = wearBand(d);
+          const col = band === 'worn' ? '#e3a23c' : '#d8452f';
+          return (
+            <div className="mt-1 flex items-center justify-end gap-2 text-[9px] uppercase tracking-[0.18em]" style={{ color: col }}>
+              <span>{band === 'broken' ? 'Сломано' : `Прочность ${Math.round(d)}%`}</span>
+              <div className="h-1 w-16 overflow-hidden bg-black/70"><div className={cn('h-full', band === 'broken' && 'pulse2')} style={{ width: `${d}%`, background: col }} /></div>
+            </div>
+          );
+        })()}
         {hud.reloading && <div className="pulse2 text-[11px] text-[#e3a23c]">перезарядка…</div>}
         {hud.flash && <div className="text-[10px] text-[#e3a23c]">фонарь вкл.</div>}
       </div>

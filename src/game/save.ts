@@ -22,7 +22,7 @@ function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
 export const checksum = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
 /** миграции между версиями сохранений */
-function migrate(p: any): any {
+export function migrate(p: any): any {
   if (!p.v || p.v < 2) { p.v = 2; p.misc = p.misc || {}; }
   return p;
 }
