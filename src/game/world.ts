@@ -450,6 +450,25 @@ export class Chunk {
     }
   }
 
+  applyProcMarkers() {
+    const G = useGame.getState();
+    for (const [id, q] of Object.entries(G.quests)) {
+      if (!id.startsWith('proc_') || q.status !== 'active') continue;
+      const def = (G as any).procQuests?.[id]; if (!def) continue;
+      const already = [...this.spec.props, ...this.spec.decor].some((x: any) => x.id === `pm_${id}`);
+      if (already) continue; const tx = def.target.x, tz = def.target.z;
+      if (Math.abs(tx - (this.cx * CHUNK + 32)) > 48 || Math.abs(tz - (this.cz * CHUNK + 32)) > 48) continue;
+      const y = heightAt(tx, tz) + 0.1;
+      const kind: string = def.template;
+      if (kind === 'fetch') this.spec.props.push({ id: `pm_${id}`, kind: 'crate', x: tx, z: tz, y, ry: 0 });
+      if (kind === 'clear') {
+        for (let k = 0; k < 2; k++) this.spec.props.push({ id: `pm_${id}_${k}`, kind: 'barrelExp', x: tx + (k ? 1.2 : -1.2), z: tz, y, ry: 0 });
+        const rng = mulberry32(hash2(tx, tz, 9) * 1e9);
+        this.spec.enemies.push({ id: `pm_${id}_e`, type: rng() < 0.5 ? 'raider' : 'drone', x: tx + 1, z: tz + 1, patrol: 6 });
+      }
+      if (kind === 'hack') this.spec.terminals.push({ id: `pm_${id}`, x: tx, z: tz, ry: 0, content: `proc:${hash2(tx, tz, 11) % 1000}` });
+    }
+  }
   disablePhysics() {
     if (!this.phys) return;
     for (const p of this.props) {
@@ -487,7 +506,7 @@ export class ChunkManager {
   ensure(cx: number, cz: number) {
     const k = cx + ',' + cz;
     let c = this.chunks.get(k);
-    if (!c) { c = new Chunk(cx, cz); this.chunks.set(k, c); }
+    if (!c) { c = new Chunk(cx, cz); c.applyProcMarkers(); this.chunks.set(k, c); }
     return c;
   }
   update(px: number, pz: number, maxLoads = 1) {

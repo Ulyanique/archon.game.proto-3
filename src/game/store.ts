@@ -3,6 +3,8 @@ import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKe
 import { repairCost } from './durability';
 import { skillCostFor, skillCap } from './skills';
 import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost } from './economy';
+import { generateProcQuest } from './procQuests';
+import { hashInt, mulberry32 } from './noise';
 import { bus } from './bus';
 
 export interface Character {
@@ -462,9 +464,7 @@ export const useGame = create<Game>((set, get) => ({
     const g = get();
     const activeProc = Object.keys(g.quests).filter((id) => id.startsWith('proc_') && g.quests[id].status === 'active').length;
     if (activeProc >= 3) { g.notify('Сначала заверши текущие поручения — у доски и так тесно', 'bad'); return null; }
-    const { generateProcQuest } = require('./procQuests') as typeof import('./procQuests');
-    const { mulberry32: mkRng, hashInt: hI } = require('./noise') as typeof import('./noise');
-    const rng = mkRng(hI(Math.round(origin.x), Math.round(origin.z), template === 'hack' ? 92 : template === 'fetch' ? 77 : 61));
+    const rng = mulberry32(hashInt(Math.round(origin.x), Math.round(origin.z), template === 'hack' ? 92 : template === 'fetch' ? 77 : 61));
     const def = generateProcQuest(rng, template, origin, Math.hypot(origin.x, origin.z));
     if (g.quests[def.id]) { g.notify('Это поручение уже в журнале', 'info'); return def.id; }
     set((s) => ({ procQuests: { ...s.procQuests, [def.id]: def as any } }));
