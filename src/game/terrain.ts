@@ -21,7 +21,7 @@ export interface TerminalSpec { id: string; x: number; z: number; ry: number; co
 export interface PropSpec { id: string; kind: 'crate' | 'crateHeavy' | 'barrel' | 'barrelExp' | 'beam'; x: number; z: number; y?: number; ry: number }
 export interface EnemySpec { id: string; type: 'drone' | 'raider' | 'heavy' | 'turret'; x: number; z: number; y?: number; patrol: number }
 export interface ExtraSpec {
-  id: string; kind: 'generator' | 'bed' | 'medstation' | 'vending' | 'workbench' | 'radio' | 'sign' | 'breaker' | 'table' | 'counter' | 'lamp' | 'crateStatic';
+  id: string; kind: 'generator' | 'bed' | 'medstation' | 'vending' | 'workbench' | 'radio' | 'sign' | 'breaker' | 'table' | 'counter' | 'lamp' | 'crateStatic' | 'antenna' | 'laundry' | 'cable';
   x: number; z: number; ry: number; text?: string; sx?: number; sy?: number; sz?: number;
 }
 export interface Area {

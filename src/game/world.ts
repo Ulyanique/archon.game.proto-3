@@ -8,7 +8,7 @@ import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
-import { noise2, fbm, smoothstep, hash2 } from './noise';
+import { noise2, fbm, smoothstep, hash2, mulberry32 } from './noise';
 
 export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Mesh; kind: 'post' | 'ceil'; chunk: string; glow?: THREE.Mesh }
 interface SBox { x: number; y: number; z: number; sx: number; sy: number; sz: number; mat: THREE.Material }
@@ -94,6 +94,26 @@ export class Chunk {
       idx[k++] = a; idx[k++] = b; idx[k++] = c; idx[k++] = c; idx[k++] = b; idx[k++] = d;
     }
     this.terrainVerts = pos; this.terrainIdx = idx;
+    {
+      const g2 = new THREE.PlaneGeometry(0.7, 0.9);
+      const m2 = new THREE.MeshStandardMaterial({ color: 0x5e6a3a, side: THREE.DoubleSide, transparent: true, alphaTest: 0.5, roughness: 1, metalness: 0 });
+      (m2 as any).onBeforeCompile = (sh: any) => {
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aS;');
+        sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz += aS * 0.04 * sin(1.7 * position.y + 0.8 * instanceMatrix[3][0]);');
+      };
+      const N = 40; const im = new THREE.InstancedMesh(g2, m2, N);
+      const m4 = new THREE.Matrix4(), rng = mulberry32(hash2(this.cx, this.cz, 7) * 1e9);
+      let n = 0;
+      for (let i = 0; i < N; i++) {
+        const x = this.cx * CHUNK + rng() * CHUNK, z = this.cz * CHUNK + rng() * CHUNK;
+        const y = heightAt(x, z);
+        let skip = false; for (const a of this.areas) if (Math.hypot(x - a.x, z - a.z) < a.flat * 0.9) { skip = true; break; }
+        if (skip) continue;
+        const ry = rng() * Math.PI * 2; m4.makeRotationY(ry); m4.setPosition(x - this.cx * CHUNK, y + 0.5, z - this.cz * CHUNK);
+        im.setMatrixAt(n++, m4);
+      }
+      im.count = n; im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; this.group.add(im);
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -383,6 +403,19 @@ export class Chunk {
         g.add(box(e.kind === 'counter' ? mats.amber : mats.wood, sx, sy, sz, 0, sy / 2, 0)); add();
         this.staticBox(body, e.x, y + sy / 2, e.z, sx / 2, sy / 2, sz / 2, e.ry);
         break;
+      }
+      case 'antenna': {
+        g.add(box(mats.metal, 0.12, 6, 0.12, 0, 3, 0)); g.add(box(mats.metal, 0.04, 3.2, 0.04, 1.2, 2.2, 0)); g.add(box(mats.metal, 0.04, 3.2, 0.04, -1.2, 2.2, 0)); g.add(box(mats.red, 0.2, 0.2, 0.2, 0, 6.1, 0));
+        this.staticBox(body, e.x, y + 3, e.z, 0.15, 3, 0.15, e.ry); add(); break;
+      }
+      case 'laundry': {
+        g.add(box(mats.wood, 0.08, 1.7, 0.08, -1.4, 0.85, 0)); g.add(box(mats.wood, 0.08, 1.7, 0.08, 1.4, 0.85, 0));
+        const cloths = [0xe8dcc4, 0x6ab0ff, 0xd8452f, 0xe3a23c];
+        for (let i = 0; i < 4; i++) g.add(box(new THREE.MeshStandardMaterial({ color: cloths[i], roughness: 0.95 }), 0.45, 0.32, 0.02, -0.9 + i * 0.6, 1.15, 0));
+        add(); break;
+      }
+      case 'cable': {
+        g.add(box(mats.black, (e.sx ?? 4), 0.06, 0.06, 0, 3.2, 0)); add(); break;
       }
       default: break;
     }

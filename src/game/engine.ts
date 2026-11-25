@@ -53,7 +53,7 @@ export class Engine {
   tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0, focus: false, overwatch: false };
   // мир
   clock = 0; hudT = 0; senseT = 0; threat = 0; threatSmooth = 0; areaName = ''; curArea: Area | null = null; loose = 0; fpsAcc = 0; fpsN = 0; fpsShown = 0;
-  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; contextLost = false; shakeV = V();
+  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; dustT = 0; contextLost = false; shakeV = V();
   /** микро-замедление времени на попадании: главный источник «дорогого» ощущения стрельбы */
   hitStop = 0;
 
@@ -129,7 +129,7 @@ export class Engine {
     scene.add(this.hemi);
     this.flash = new THREE.SpotLight(0xfff2d0, 0, 45, 0.5, 0.5, 1.6);
     this.camera.add(this.flash, this.flash.target); this.flash.target.position.set(0, 0, -5);
-    for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 20, 2); scene.add(l); this.lampLights.push(l); }
+    for (let i = 0; i < 16; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 20, 2); l.castShadow = false; l.shadow.mapSize.set(512, 512); scene.add(l); this.lampLights.push(l); }
     this.fx = new Particles(scene);
     this.camera.add(this.vm); this.vm.position.set(0.22, -0.2, -0.45);
     ctx.scene = scene; ctx.camera = this.camera; ctx.fx = this.fx; ctx.audio = this.audio; ctx.engine = this;
@@ -451,6 +451,16 @@ export class Engine {
       } else this.radHurtT = 0;
       this.autosaveT += 1;
       if (this.autosaveT > 240 && G.settings.autosave && !this.tact.on && this.threat < 1) { this.autosaveT = 0; this.save('auto'); }
+      this.dustT += 1;
+      if (this.dustT > 9 && !this.tact.on) {
+        this.dustT = 0;
+        const wild = !this.curArea || this.curArea.kind !== 'settlement';
+        if (wild && Math.random() < 0.7) {
+          const r = 18 + Math.random() * 22, a = Math.random() * Math.PI * 2;
+          const p = { x: this.curP.x + Math.cos(a) * r, y: this.curP.y + 4 + Math.random() * 6, z: this.curP.z + Math.sin(a) * r };
+          this.fx.emit(p, wild ? 0x8a8a78 : 0x9a9a82, 1, 0.15 + Math.random() * 0.4, 8 + Math.random() * 6, -0.04 + Math.random() * 0.08);
+        }
+      }
     }
   }
 
@@ -1104,9 +1114,15 @@ export class Engine {
     }
     this.hudT2 += real;
     if (this.hudT2 > 0.1) { this.hudT2 = 0; this.publishHud(G); }
-    // аудио
-    const area = this.curArea?.kind === 'bunker' && this.curArea && Math.hypot(this.curArea.x - px, this.curArea.z - pz) < 12 ? 'bunker' : this.curArea?.kind === 'settlement' ? 'settlement' : 'wild';
-    this.audio.update(real, cam, { threat: this.threat, area, night: ctx.night, speed: this.speedNow });
+    const isBun = this.curArea?.kind === 'bunker' && this.curArea && Math.hypot(this.curArea.x - px, this.curArea.z - pz) < 12;
+    const area = isBun ? 'bunker' : this.curArea?.kind === 'settlement' ? 'settlement' : this.curArea?.kind === 'ruin' ? 'ruin' : 'wild';
+    const arch = (this.curArea as any)?.archetype as string | undefined;
+    this.audio.update(real, cam, { threat: this.threat, area, archetype: arch, night: ctx.night, speed: this.speedNow });
+    this.audio.tickAmbient(real, arch, !!isBun);
+    if (this.skyT <= 0) {
+      const zone = isBun ? 'bunker' : area === 'ruin' ? 'ruin' : this.curArea?.kind === 'settlement' ? 'street' : 'none';
+      this.audio.setReverb(zone as any, zone === 'bunker' ? 0.22 : zone === 'ruin' ? 0.14 : 0.09);
+    }
     void dt;
   }
   hudT2 = 0; sunDirV = V(0.5, 0.7, 0.3);
@@ -1125,6 +1141,9 @@ export class Engine {
     this.hemi.color.copy(s.hs); this.hemi.groundColor.copy(s.hg); this.hemi.intensity = s.hi;
     this.scene.environmentIntensity = 0.1 + (1 - s.night) * 0.25;
     this.renderer.toneMappingExposure = 0.95 + s.night * 0.25;
+    const base = (this.scene.fog as THREE.Fog);
+    const q2 = Q[useGame.getState().settings.quality];
+    base.near = q2.R * 12; base.far = q2.R * 64 * 0.92 * (1 - s.night * 0.14);
   }
 
   lampMode(areaId: string): 'on' | 'emerg' | 'off' {
@@ -1138,7 +1157,7 @@ export class Engine {
   }
   updateLamps(real: number) {
     this.lampT -= real;
-    shared.flicker = 0.8 + Math.random() * 0.25;
+    shared.flicker = 0.9 + Math.sin(this.clock * 3.7) * 0.07 + Math.sin(this.clock * 7.3 + 1.1) * 0.04 + (Math.random() - 0.5) * 0.02;
     const cam = this.camera.position;
     if (this.lampT <= 0) {
       this.lampT = 0.35;
@@ -1155,8 +1174,8 @@ export class Engine {
       cands.sort((a, b) => a.d - b.d);
       this.lampLights.forEach((pl, i) => {
         const c = cands[i];
-        if (!c) { pl.intensity = 0; pl.userData.mode = 'off'; return; }
-        pl.position.copy(c.l.pos); pl.color.set(c.mode === 'on' ? 0xffd9a0 : 0xff2a18); pl.userData.mode = c.mode; pl.userData.base = c.mode === 'on' ? 22 : 7; pl.distance = c.l.kind === 'ceil' ? 16 : 24;
+        if (!c) { pl.intensity = 0; pl.userData.mode = 'off'; pl.castShadow = false; return; }
+        pl.position.copy(c.l.pos); pl.color.set(c.mode === 'on' ? 0xffd9a0 : 0xff2a18); pl.userData.mode = c.mode; pl.userData.base = c.mode === 'on' ? 22 : 7; pl.distance = c.l.kind === 'ceil' ? 16 : 24; pl.castShadow = i < 4 && this.renderer.shadowMap.enabled;
       });
     }
     for (const pl of this.lampLights) {

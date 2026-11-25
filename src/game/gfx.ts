@@ -66,6 +66,11 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
 }
 
 const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9) => applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str);
+export function makeFoliageSpec(count: number, seeded: () => number) {
+  const pos: number[] = [], scl: number[] = [], col: number[] = [];
+  for (let i = 0; i < count; i++) { pos.push((seeded() - 0.5) * 38, 0, (seeded() - 0.5) * 38); scl.push(0.6 + seeded() * 0.6, 0.9 + seeded() * 0.5, 1); const c = seeded() < 0.5 ? 0x5a6a4a : 0x6a5a3a; col.push((c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255); }
+  return { pos, scl, col };
+}
 
 export const mats = {
   terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.055, 0.75),
@@ -220,7 +225,7 @@ export function buildLandmark(l: LandmarkSpec): THREE.Group {
 
 // ---------- Частицы ----------
 export class Particles {
-  max = 700; n = 0;
+  max = 1200; n = 0;
   pos: Float32Array; col: Float32Array; vel: Float32Array; life: Float32Array; maxLife: Float32Array; base: Float32Array; grav: Float32Array;
   points: THREE.Points;
   constructor(scene: THREE.Scene) {
