@@ -7,6 +7,7 @@ import { windowPlacements, type WindowSpec } from './facade';
 import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame, makeTrashPile } from './prefabs';
 import { annexesFor, acUnit, drainPipe, canopy, balcony } from './building-kit';
+import { furnishFor } from './interior-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -234,6 +235,24 @@ export class Chunk {
       }
       if (b.kind === 'house' && hash2(b.x, b.z, 17) > 0.82) {
         const bal = balcony(2.2, 0.9); bal.position.set(b.x - this.cx * CHUNK, y + hb * 0.45, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal);
+      }
+      // интерьер — мебель внутри (только для стартовой локации пока, чтобы не спамить весь мир)
+      if (b.kind !== 'ruin' && this.areas.some(a => a.id === 'tihiy_shlyuz' && a.buildings.includes(b))) {
+        for (const f of furnishFor(b)) {
+          const g = new THREE.Group(); g.position.set(f.x - this.cx * CHUNK, y + 0.03, f.z - this.cz * CHUNK); g.rotation.y = f.ry;
+          if (f.kind === 'table') g.add(box(mats.wood, f.sx ?? 1.5, f.sy ?? 0.9, f.sz ?? 0.9, 0, (f.sy ?? 0.9) / 2, 0));
+          else if (f.kind === 'bench') { g.add(box(mats.wood, 1.6, 0.08, 0.35, 0, 0.35, 0)); for (let lx of [-0.65, 0.65]) g.add(box(mats.metal, 0.05, 0.35, 0.35, lx, 0.18, 0)); }
+          else if (f.kind === 'shelf') { for (let ly = 0; ly < 3; ly++) g.add(box(mats.wood, 0.9, 0.04, 0.38, 0, 0.3 + ly * 0.45, 0)); g.add(box(mats.metal, 0.04, 1.35, 0.38, -0.42, 0.7, 0)); g.add(box(mats.metal, 0.04, 1.35, 0.38, 0.42, 0.7, 0)); }
+          else if (f.kind === 'crate') g.add(box(mats.wood, 0.8, 0.8, 0.8, 0, 0.4, 0));
+          else if (f.kind === 'bed') { g.add(box(mats.metal, 1.9, 0.35, 0.9, 0, 0.22, 0)); g.add(box(mats.plastic, 1.85, 0.12, 0.85, 0, 0.5, 0)); }
+          else if (f.kind === 'workbench') { g.add(box(mats.wood, 2, 0.9, 0.9, 0, 0.45, 0)); g.add(box(mats.metal, 0.4, 0.2, 0.3, 0.5, 0.9, 0)); }
+          else if (f.kind === 'counter') g.add(box(mats.amber, f.sx ?? 2, f.sy ?? 1, f.sz ?? 0.7, 0, (f.sy ?? 1) / 2, 0));
+          else if (f.kind === 'medstation') { g.add(box(mats.panel, 0.85, 1.6, 0.45, 0, 0.8, 0)); g.add(box(mats.red, 0.22, 0.22, 0.02, 0, 1.1, 0.24)); }
+          else if (f.kind === 'trash') { const tp = makeTrashPile(0.9); tp.position.y = 0.1; g.add(tp); }
+          this.group.add(g);
+          // физика для крупной мебели
+          if (['table', 'counter', 'shelf', 'workbench'].includes(f.kind)) this.boxes.push({ x: f.x, y: y + 0.45, z: f.z, sx: f.sx ?? 1, sy: 0.9, sz: f.sz ?? 0.8, mat: mats.wood });
+        }
       }
     }
     for (const l of this.spec.lamps) {
