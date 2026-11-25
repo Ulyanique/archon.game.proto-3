@@ -10,14 +10,14 @@ import { Actor } from './actor';
 import { Prop } from './entities';
 import { Combat } from './combat';
 import { AudioManager } from './audio';
-import { makeSky, Particles, skyAt, shared, mats, glowMaterial } from './gfx';
-import { QUESTS } from './content';
-import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
-import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
-import { newRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
+import { makeSky, Particles } from './gfx';
+import { heightAt, surfaceAt, type Area, type Surface } from './terrain';
+import { newRecoil } from './recoil';
 import { Weapons } from './weapons';
 import { Interaction } from './interaction';
 import { Movement } from './movement';
+import { WorldBridge } from './world-bridge';
+import { Visual } from './visual';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
 import { RADIO_LINES } from './content';
@@ -32,7 +32,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export class Engine {
   renderer!: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(75, 1, 0.1, 7000);
   container!: HTMLElement; canvas!: HTMLCanvasElement;
-  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons; interaction!: Interaction; movement!: Movement;
+  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons; interaction!: Interaction; movement!: Movement; world!: WorldBridge; vis!: Visual;
   sky!: THREE.Mesh; sun!: THREE.DirectionalLight; hemi!: THREE.HemisphereLight; flash!: THREE.SpotLight; lampLights: THREE.PointLight[] = [];
   inited = false; running = false; raf = 0; last = 0; acc = 0; alpha = 0;
   // игрок
@@ -65,6 +65,8 @@ export class Engine {
     this.weapons = new Weapons(this as any);
     this.interaction = new Interaction(this as any);
     this.movement = new Movement(this as any);
+    this.world = new WorldBridge(this as any);
+    this.vis = new Visual(this as any);
   }
 
   // ======================= ИНИЦИАЛИЗАЦИЯ =======================
@@ -379,7 +381,7 @@ export class Engine {
     if (guard >= 6) this.acc = 0;
     this.alpha = this.acc / STEP;
     if (dt > 0) this.simFrame(dt);
-    this.visual(real, dt);
+    this.vis.visual(real, dt);
     this.renderer.render(this.scene, this.camera);
   }
   pad = { mx: 0, mz: 0 };
@@ -588,267 +590,16 @@ export class Engine {
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  // ======================= ВИЗУАЛ =======================
-  buildViewModel(force = false) {
-    const { id, w } = this.weapon();
-    const key = id ?? 'unarmed';
-    if (!force && key === this.vmId) return;
-    this.vmId = key;
-    clearRecoil(this.recoil);
-    while (this.vm.children.length) this.vm.remove(this.vm.children[0]);
-    const dark = mats.black, acc = mats.amber, metal = mats.metal;
-    const add = (m: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); this.vm.add(b); return b; };
-    if (w.kind === 'gun') {
-      const L = w.len;
-      add(dark, 0.06, 0.09, L * 0.6, 0, 0, -L * 0.3);
-      add(metal, 0.035, 0.035, L * 0.5, 0, 0.015, -L * 0.7);
-      add(dark, 0.05, 0.14, 0.07, 0, -0.1, -0.02);
-      add(acc, 0.065, 0.02, 0.1, 0, 0.055, -L * 0.3);
-      if (w.energy) add(new THREE.MeshBasicMaterial({ color: w.color ?? 0x66ffcc }), 0.07, 0.04, 0.12, 0, 0.02, -L * 0.45);
-      if (w.mag > 20 && !w.energy) add(dark, 0.07, 0.13, 0.1, 0, -0.1, -L * 0.3);
-      add(mats.skin, 0.07, 0.07, 0.09, 0.01, -0.12, 0.02);
-    } else if (w.kind === 'melee' && id) {
-      add(metal, 0.04, 0.04, 0.38, 0, 0, -0.2); add(metal, 0.12, 0.08, 0.05, 0, 0, -0.42); add(mats.skin, 0.07, 0.07, 0.09, 0, -0.01, 0.0);
-    } else if (w.kind === 'thrown') {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mats.green); s.position.set(0, 0, -0.25); this.vm.add(s); add(mats.skin, 0.08, 0.08, 0.1, 0, -0.04, -0.15);
-    } else { add(mats.skin, 0.09, 0.09, 0.14, 0, -0.05, -0.2); add(mats.skin, 0.09, 0.09, 0.14, -0.4, -0.08, -0.25); }
-  }
-
-  visual(real: number, dt: number) {
-    const G = useGame.getState();
-    const a = this.alpha;
-    // игрок -> камера
-    const px = this.prevP.x + (this.curP.x - this.prevP.x) * a, py = this.prevP.y + (this.curP.y - this.prevP.y) * a, pz = this.prevP.z + (this.curP.z - this.prevP.z) * a;
-    const feet = py - (this.halfH + 0.35);
-    // --- высота глаз: сглаживание по времени, а не по кадрам ---
-    const target = this.crouched ? 1.08 : 1.58;
-    this.eyeH = smoothTo(this.eyeH, target, 12, real);
-    // --- покачивание: фаза от пройденного пути, шаг совпадает со звуком ---
-    const bobAmp = (this.grounded ? Math.min(1, this.speedNow / 4) : 0) * this.bobScale();
-    const bob = bobOffset(this.bobDist, this.sprinting ? 2.2 : 1.7, bobAmp);
-    // --- приземление: короткий провал камеры, сила зависит от скорости падения ---
-    this.landT += real;
-    const landDipV = landDip(this.landVy, this.landT);
-    // --- поворот: крен от угловой скорости, как в HL2 ---
-    const yawRate = real > 0 ? (this.yaw - this.prevYaw) / real : 0;
-    this.prevYaw = this.yaw;
-    this.yawVel = smoothTo(this.yawVel, yawRate, 18, real);
-    this.roll = smoothTo(this.roll, leanRoll(this.yawVel, this.strafeT, this.grounded), 10, real);
-    const cam = this.camera;
-    cam.position.set(px + bob.x, feet + this.eyeH + bob.y + landDipV, pz);
-    if (this.combat.shake > 0 || this.hurtT > 0) { const s = (this.combat.shake * 0.12 + this.hurtT * 0.02) * this.shakeScale(); cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; }
-    this.hurtT = Math.max(0, this.hurtT - real * 2);
-    // --- отдача: возврат и «дыхание» прицела ---
-    this.sinceShot += real;
-    stepRecoil(this.recoil, real, this.sinceShot);
-    const breath = breathSway(this.playTime, 1 - this.stamina / 100, this.aimT);
-    const hud = useHud.getState();
-    if (hud.hurt > 0) useHud.setState({ hurt: Math.max(0, hud.hurt - real * 1.5) });
-    cam.rotation.order = 'YXZ';
-    const aimPitch = this.pitch + this.kick * 0.01 + this.recoil.pitch + breath.pitch;
-    const aimYaw = this.yaw + this.recoil.yaw + breath.yaw;
-    cam.rotation.y = aimYaw; cam.rotation.x = aimPitch; cam.rotation.z = bob.roll + this.roll + this.shakeV.x * this.hurtT;
-    this.eye.copy(cam.position);
-    this.fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    // viewmodel — фазовая перезарядка + увод к стене (проверяем каждые 4 кадра)
-    if ((this.clock * 15 | 0) % 4 === 0) {
-      const dir = this.lookDir();
-      const hit = ctx.physics.cast(this.eye, dir, 0.7, this.playerCol);
-      const target = hit && hit.toi < 0.6 ? 1 - hit.toi / 0.6 : 0;
-      this.vmWall += (target - this.vmWall) * Math.min(1, real * 10);
-    }
-    const sway = this.speedNow * 0.002;
-    let dip = 0, tilt = 0, side = 0;
-    if (this.reloadT > 0 && this.reloadDur > 0) {
-      const p = 1 - this.reloadT / this.reloadDur;
-      if (p < 0.22) { const k = p / 0.22; dip = k * 0.32; tilt = k * 0.85; side = -k * 0.14; }
-      else if (p < 0.48) { const k = (p - 0.22) / 0.26; dip = 0.32; tilt = 0.85 - k * 0.28; side = -0.14 + k * 0.3; }
-      else if (p < 0.78) { const k = (p - 0.48) / 0.30; dip = 0.32 * (1 - k * 0.45); tilt = 0.57 + Math.sin(k * Math.PI) * 0.18; side = 0.16 - k * 0.16; }
-      else { const k = (p - 0.78) / 0.22; dip = 0.176 * (1 - k); tilt = 0.57 * (1 - k); side = 0; }
-    }
-    // idle sway — микро-покачивание оружия от дыхания даже стоя
-    const idleSway = Math.sin(this.playTime * 0.7) * 0.003 * (1 - this.aimT * 0.7) + Math.sin(this.playTime * 1.3) * 0.0015;
-    const sprintOff = this.sprinting ? 0.06 : 0;
-    const landVmDip = Math.max(0, -landDipV * 0.35);
-    const wallBack = this.vmWall * 0.18, wallDown = this.vmWall * 0.12;
-    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.55 + Math.sin(this.bob * 1.2) * sway + side + idleSway + sprintOff * 0.3, -0.2 + this.aimT * 0.04 - dip - wallDown + Math.sin(this.bob * 2.4) * sway * 0.55 - (this.swapT > 0 ? 0.2 : 0) + idleSway * 0.6 - landVmDip, -0.42 + this.vmKick * 0.06 - wallBack - sprintOff * 0.08);
-    this.vm.rotation.set(this.vmKick * 0.08 + tilt + landVmDip * 0.6, -this.vmWall * 0.25 + side * 0.5, -this.roll * 1.6 - bob.roll * 0.5 - this.vmWall * 0.4 + idleSway * 1.2);
-    // interpolate dynamics
-    for (const p of ctx.props.values() as Iterable<Prop>) p.render(a);
-    for (const ac of ctx.actors as Set<Actor>) ac.render(a);
-    this.combat.updateVisual(); this.combat.update(real);
-    this.fx.update(real);
-    // аномалии пульс (только glow, без света — дешево)
-    for (const ch of (this.mgr as any).chunks?.values?.() ?? []) for (const e of (ch as any).ents ?? []) if (e.userData?.pod) { const p = e.userData.pod; const ph = p.ph + this.clock * 1.2; p.glow.material.opacity = 0.16 + Math.sin(ph) * 0.07; p.glow.scale.setScalar(p.s * (2.7 + Math.sin(ph * 1.1) * 0.3)); }
-    // свет и небо
-    this.skyT -= real;
-    if (this.skyT <= 0) { this.skyT = 0.4; this.applySky(G); }
-    this.sky.position.copy(cam.position);
-    this.sun.position.copy(cam.position).addScaledVector(this.sunDirV, 120); this.sun.target.position.copy(cam.position);
-    this.flash.intensity = this.flashOn ? 55 : 0;
-    this.updateLamps(real);
-    // чанки
-    this.mgr.update(cam.position.x, cam.position.z, 1);
-    // HUD, сенсоры
-    this.senseT -= real;
-    if (this.senseT <= 0) {
-      this.senseT = 0.12; this.target = this.findTarget(); this.updateThreatAndArea(G);
-      // индикатор скрытности: если никто рядом не публиковал осведомлённость — плавно гасим
-      const aw = ctx.awareness ?? 0;
-      ctx.awareness = aw > 0.02 ? aw * 0.75 : 0;
-    }
-    this.hudT2 += real;
-    if (this.hudT2 > 0.1) { this.hudT2 = 0; this.publishHud(G); }
-    // процедурка: автозавершение по приближению к маркеру (1 Гц достаточно)
-    this.procT = (this.procT ?? 0) + real; if (this.procT > 1) { this.procT = 0; (G as any).tickProcQuests?.(this.curP.x, this.curP.z); }
-    const isBun = this.curArea?.kind === 'bunker' && this.curArea && Math.hypot(this.curArea.x - px, this.curArea.z - pz) < 12;
-    const area = isBun ? 'bunker' : this.curArea?.kind === 'settlement' ? 'settlement' : this.curArea?.kind === 'ruin' ? 'ruin' : 'wild';
-    const arch = (this.curArea as any)?.archetype as string | undefined;
-    this.audio.update(real, cam, { threat: this.threat, area, archetype: arch, night: ctx.night, speed: this.speedNow });
-    this.audio.tickAmbient(real, arch, !!isBun);
-    if (this.skyT <= 0) {
-      const zone = isBun ? 'bunker' : area === 'ruin' ? 'ruin' : this.curArea?.kind === 'settlement' ? 'street' : 'none';
-      this.audio.setReverb(zone as any, zone === 'bunker' ? 0.22 : zone === 'ruin' ? 0.14 : 0.09);
-    }
-    void dt;
-  }
   hudT2 = 0; sunDirV = V(0.5, 0.7, 0.3);
 
-  applySky(G: ReturnType<typeof useGame.getState>) {
-    const hour = ((G.time / 60) % 24 + 24) % 24;
-    ctx.hour = hour;
-    const s = skyAt(hour);
-    ctx.night = s.night;
-    shared.fogColor.copy(s.hor); shared.sunDir.copy(s.sunDir);
-    (this.scene.fog as THREE.Fog).color.copy(s.hor);
-    const m = (this.sky.material as THREE.ShaderMaterial).uniforms;
-    m.uTop.value.copy(s.top); m.uHor.value.copy(s.hor); m.uSun.value.copy(s.sunDir); m.uSunCol.value.copy(s.sun); m.uNight.value = s.night;
-    this.sun.color.copy(s.sun); this.sun.intensity = s.sunI;
-    this.sunDirV.copy(s.lightDir);
-    this.hemi.color.copy(s.hs); this.hemi.groundColor.copy(s.hg); this.hemi.intensity = s.hi * (s.night > 0.5 ? 1.35 : 1.0);
-    this.scene.environmentIntensity = 0.12 + (1 - s.night) * 0.28;
-    this.renderer.toneMappingExposure = 0.98 + s.night * 0.22;
-    const base = (this.scene.fog as THREE.Fog);
-    const q2 = Q[useGame.getState().settings.quality];
-    base.near = q2.R * 12; base.far = q2.R * 64 * 0.92 * (1 - s.night * 0.14);
-  }
-
-  lampMode(areaId: string): 'on' | 'emerg' | 'off' {
-    const G = useGame.getState();
-    const power = (G.flags.power ?? 'dark') as string;
-    if (areaId === 'tihiy_shlyuz') return power === 'restored' || power === 'shared' || power === 'cut' ? 'on' : 'emerg';
-    if (areaId === 'omega3') return power === 'cut' ? 'off' : 'on';
-    if (areaId === 'ruin_depot' || areaId === 'vault_echo') return 'off';
-    const a = areasNear(this.curP.x, this.curP.z, 2).find((x) => x.id === areaId);
-    return a ? (a.powered ? 'on' : 'emerg') : 'off';
-  }
-  updateLamps(real: number) {
-    this.lampT -= real;
-    shared.flicker = 0.9 + Math.sin(this.clock * 3.7) * 0.07 + Math.sin(this.clock * 7.3 + 1.1) * 0.04 + (Math.random() - 0.5) * 0.02;
-    const cam = this.camera.position;
-    if (this.lampT <= 0) {
-      this.lampT = 0.35;
-      const cands: { l: any; d: number; mode: string }[] = [];
-      const cache = new Map<string, string>();
-      for (const l of ctx.lamps) {
-        let mode = cache.get(l.area); if (!mode) { mode = this.lampMode(l.area); cache.set(l.area, mode); }
-        l.bulb.material = mode === 'on' ? mats.lampOn : mode === 'emerg' ? mats.lampEmerg : mats.lampOff;
-        if (l.glow) { l.glow.visible = mode !== 'off'; if (mode !== 'off') l.glow.material = glowMaterial(mode === 'on' ? 'on' : 'emerg'); }
-        if (mode === 'off') continue;
-        const d = l.pos.distanceToSquared(cam);
-        if (d < 55 * 55) cands.push({ l, d, mode });
-      }
-      cands.sort((a, b) => a.d - b.d);
-      this.lampLights.forEach((pl, i) => {
-        const c = cands[i];
-        if (!c) { pl.intensity = 0; pl.userData.mode = 'off'; pl.castShadow = false; return; }
-        pl.position.copy(c.l.pos); pl.color.set(c.mode === 'on' ? 0xffd9a0 : 0xff2a18); pl.userData.mode = c.mode; pl.userData.base = c.mode === 'on' ? 22 : 7; pl.distance = c.l.kind === 'ceil' ? 16 : 24; pl.castShadow = i < 4 && this.renderer.shadowMap.enabled;
-      });
-    }
-    for (const pl of this.lampLights) {
-      if (pl.userData.mode === 'off' || !pl.userData.base) { pl.intensity = 0; continue; }
-      const f = pl.userData.mode === 'emerg' ? 0.5 + 0.5 * Math.abs(Math.sin(this.clock * 2.5)) : (useGame.getState().flags.power === 'dark' ? shared.flicker : 1);
-      pl.intensity = pl.userData.base * f;
-    }
-  }
-
-  updateThreatAndArea(G: ReturnType<typeof useGame.getState>) {
-    let th = 0;
-    for (const a of ctx.actors as Set<Actor>) {
-      if (a.dead || a.faction !== 'hostile' || a.disabled) continue;
-      const d = a.curP.distanceTo(this.curP);
-      if (a.state === 'combat' && d < 70) th = 2;
-      else if ((a.state === 'investigate' || a.state === 'search') && d < 50) th = Math.max(th, 1);
-    }
-    this.threat = th;
-    // район
-    const areas = areasNear(this.curP.x, this.curP.z, 1);
-    let best: Area | null = null, bd = 1e9;
-    for (const a of areas) { const d = Math.hypot(a.x - this.curP.x, a.z - this.curP.z); if (d < a.radius && d < bd) { bd = d; best = a; } }
-    for (const a of areas) { if (Math.hypot(a.x - this.curP.x, a.z - this.curP.z) < a.radius * 1.2 && !G.discovered.includes(a.id)) { G.discover(a.id); G.notify(`Открыто новое место: ${a.name}`, 'good'); G.giveXp(25, 'исследование'); } }
-    if (best?.id !== this.curArea?.id) { this.curArea = best; this.areaName = best?.name ?? ''; if (best) G.notify(best.name); }
-    // репутация Эйдос ≥ 50: дроны Ω-3 признают вас «обслуживающим персоналом» (как перепрошивка, но заслуженно)
-    if (best?.id === 'omega3' && !G.flag('eidosTrusted') && useGame.getState().rep.eidos >= 50) {
-      G.setFlag('eidosTrusted', true);
-      ctx.machinesFriendly = true; ctx.ws.misc.machinesFriendly = true;
-      G.notify('Ω-3: машины сверяют вас со списком. Вы… в списке.', 'good');
-    }
-    // событие: вход в подстанцию
-    if (G.quests.darkgrid && !G.flag('enteredOmega') && best?.id === 'omega3' && this.curP.distanceTo(V(best.x, this.curP.y, best.z)) < 5) { G.setFlag('enteredOmega', true); G.giveXp(80, 'проникновение на Ω-3'); }
-  }
-
-  publishHud(G: ReturnType<typeof useGame.getState>) {
-    const { id, w } = this.weapon();
-    const mag = id && w.kind === 'gun' ? G.mags[id] ?? 0 : 0;
-    const reserve = w.kind === 'gun' ? G.count(w.ammo) : id ? G.count(id) : 0;
-    let label: string | null = null, locked = false;
-    if (this.heldProp) label = 'ЛКМ — бросить · G — отпустить';
-    else if (this.target) { const l = this.target.label(); label = l ? `[E] ${l}` : null; locked = !!this.target.locked?.(); }
-    else if (this.propHint) label = `[G] Схватить (${Math.round(this.propHint.mass)} кг)${this.propHint.def.explosive ? ' — ВЗРЫВООПАСНО' : ''}`;
-    // тактические цели
-    const targets: any[] = [];
-    if (this.tact.on) {
-      const spread = this.effectiveSpread(w) * Math.PI / 180;
-      for (const a of ctx.actors as Set<Actor>) {
-        if (a.dead || a.faction !== 'hostile') continue;
-        const c = a.chestPos(); const d = c.distanceTo(this.camera.position); if (d > 70) continue;
-        const p = c.clone().project(this.camera); if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
-        // цель пересчитывается 10 раз/с — переиспользуем объект, чтобы не мусорить в GC
-        const hitChance = Math.round(100 * Math.min(1, 0.32 / (d * Math.tan(spread) + 0.12)));
-        targets.push({ x: (p.x * 0.5 + 0.5) * 100, y: (-p.y * 0.5 + 0.5) * 100, name: a.name, hp: a.hp / a.maxHp, chance: Math.max(2, Math.min(98, hitChance)) });
-      }
-    }
-    const markers: any[] = [];
-    if (G.settings.markers) {
-      for (const [id, def] of Object.entries(QUESTS)) if ((def as any).markers) markers.push(...(def as any).markers(G.quests[id], (k: string) => G.flag(k)));
-      // процедурные поручения — метки из store.procQuests
-      for (const [id, q] of Object.entries(G.quests)) if (id.startsWith('proc_') && q.status === 'active') { const pd = (G as any).procQuests?.[id]; if (pd) markers.push({ ...pd.target }); }
-    }
-    const enemies: { x: number; z: number }[] = [];
-    if (G.hasPerk('observer') || this.threat > 0) for (const a of ctx.actors as Set<Actor>) if (!a.dead && a.faction === 'hostile' && a.curP.distanceTo(this.curP) < 60 && (G.hasPerk('observer') || a.state === 'combat')) enemies.push({ x: a.curP.x, z: a.curP.z });
-    // подсветка укрытий в тактике: ближайший проп/стена между игроком и врагом
-    let covers: { x: number; z: number }[] = [];
-    if (this.tact.on) {
-      // лёгкая эвристика: пропы в радиусе 12м, которые перекрывают LOS к любому врагу — считаем укрытием
-      const hostiles = [...(ctx.actors as Set<Actor>)].filter(a => !a.dead && a.faction === 'hostile');
-      for (const pr of (ctx.props.values() as any as Iterable<Prop>)) {
-        const d0 = pr.curP.distanceTo(this.curP); if (d0 > 12 || d0 < 1.5) continue;
-        // проверяем, что проп между игроком и хотя бы одним врагом по XZ
-        let isCover = false;
-        for (const a of hostiles) { const de = a.curP.distanceTo(this.curP); if (de < 8) continue; const mid = pr.curP; const toA = a.curP.clone().sub(this.curP); const toP = mid.clone().sub(this.curP); const proj = toP.dot(toA) / Math.max(1, toA.lengthSq()); if (proj < 0.05 || proj > 0.95) continue; const perp = toP.clone().sub(toA.clone().multiplyScalar(proj)); if (perp.length() < 2.5) { isCover = true; break; } }
-        if (isCover) covers.push({ x: pr.curP.x, z: pr.curP.z });
-        if (covers.length >= 6) break;
-      }
-    }
-    useHud.setState({
-      mag, reserve, weapon: id ? ITEMS[id].name : 'Кулаки', interact: label, interactLocked: locked, threat: this.threat, aim: this.aim, yaw: this.yaw,
-      px: this.curP.x, pz: this.curP.z, py: this.curP.y, tactical: this.tact.on, ap: Math.round(this.tact.ap * 10) / 10, maxAp: this.tact.maxAp, phase: this.tact.phase,
-      targets, locked: this.locked, reloading: this.reloadT > 0, flash: this.flashOn, area: this.areaName, markers, enemies, fps: this.fpsShown, chunks: this.mgr.count,
-      bodies: this.physics.world.bodies.len(), held: this.heldProp ? 'объект' : null, speed: this.speedNow,
-      stamina: this.stamina, awareness: ctx.awareness ?? 0, focus: this.tact.focus, overwatch: this.tact.overwatch, covers,
-      hitMark: Math.max(0, useHud.getState().hitMark - 1),
-    });
-  }
+  // ======================= ВИЗУАЛ / МИР (делегировано) =======================
+  buildViewModel(force = false) { return this.vis.buildViewModel(force); }
+  visual(real: number, dt: number) { return this.vis.visual(real, dt); }
+  applySky(G: ReturnType<typeof useGame.getState>) { return this.vis.applySky(G); }
+  lampMode(areaId: string) { return this.vis.lampMode(areaId); }
+  updateLamps(real: number) { return this.vis.updateLamps(real); }
+  updateThreatAndArea(G: ReturnType<typeof useGame.getState>) { return this.world.updateThreatAndArea(G); }
+  publishHud(G: ReturnType<typeof useGame.getState>) { return this.world.publishHud(G); }
 }
 
 function g_notify(t: string) { useGame.getState().notify(t, 'bad'); }
