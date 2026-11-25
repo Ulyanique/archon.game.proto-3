@@ -3,12 +3,17 @@ import { bus } from './bus';
 import type { SkillKey } from './data';
 import { mulberry32, pick } from './noise';
 import { karmaCoda } from './karma';
+import { useHud } from './store';
 
 const g = () => useGame.getState();
 
 // ================= ЗАДАНИЯ =================
 export type QuestMarker = { x: number; z: number; label: string; kind: string };
 export type QuestDef = { title: string; cat: string; desc: string; markers?: (q: any, f: (k: string) => any) => QuestMarker[] };
+export function questTitle(id: string): string { return QUESTS[id]?.title ?? useGame.getState().procQuests[id]?.title ?? id; }
+export function questDesc(id: string): string { return QUESTS[id]?.desc ?? useGame.getState().procQuests[id]?.desc ?? ''; }
+export function questCat(id: string): string { return QUESTS[id]?.cat ?? 'Поручение'; }
+
 export const QUESTS: Record<string, QuestDef> = {
   darkgrid: {
     title: 'Тёмная сеть', cat: 'Основное', desc: 'В Тихом Шлюзе нет энергии, хотя генератор исправен. Кто-то перенаправляет её в закрытый подземный комплекс. Решение — за вами, и у каждого решения есть цена.',
@@ -476,7 +481,23 @@ export const DIALOGUES: Record<string, Dialogue> = {
 
   gen_trader: {
     nodes: {
-      start: { text: () => pick(mulberry32(Date.now() >> 12), ['«Покупаете, продаёте, или мне уже пора закрывать лавку? Хотя закрывать нечем: двери украли.»', '«Лучшие цены в округе. Единственные цены в округе, если честно.»', '«Вы за товаром или за смыслом? Смысл — по двойному тарифу.»']), opts: [{ text: 'Показать товары.', next: '@trade' }, bye()] },
+      start: {
+        text: () => pick(mulberry32(Date.now() >> 12), ['«Покупаете, продаёте, или мне уже пора закрывать лавку? Хотя закрывать нечем: двери украли.»', '«Лучшие цены в округе. Единственные цены в округе, если честно.»', '«Вы за товаром или за смыслом? Смысл — по двойному тарифу.»']),
+        opts: [
+          { text: 'Показать товары.', next: '@trade' },
+          { text: 'Есть работа?', next: 'jobs' },
+          bye(),
+        ],
+      },
+      jobs: {
+        text: '«Работа? Есть. На доске три бумажки — выбирай. Деньги или патроны, как повезёт. Вернёшься с отметкой — заплачу.»',
+        opts: [
+          { text: 'Взять «Зачистку» (боевая).', effect: () => { const h = useHud.getState(); const id = g().genProcQuest({ x: h.px, z: h.pz }, 'clear'); if (id) g().notify(`Поручение взято: ${id}`, 'good'); }, next: '@back' },
+          { text: 'Взять «Доставку» (поиск).', effect: () => { const h = useHud.getState(); const id = g().genProcQuest({ x: h.px, z: h.pz }, 'fetch'); if (id) g().notify(`Поручение взято: ${id}`, 'good'); }, next: '@back' },
+          { text: 'Взять «Взлом» (техника).', effect: () => { const h = useHud.getState(); const id = g().genProcQuest({ x: h.px, z: h.pz }, 'hack'); if (id) g().notify(`Поручение взято: ${id}`, 'good'); }, next: '@back' },
+          { text: 'Назад.', next: '@back' },
+        ],
+      },
     },
   },
   gen_guard: {

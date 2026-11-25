@@ -54,7 +54,7 @@ export class Engine {
   tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0, focus: false, overwatch: false };
   // мир
   clock = 0; hudT = 0; senseT = 0; threat = 0; threatSmooth = 0; areaName = ''; curArea: Area | null = null; loose = 0; fpsAcc = 0; fpsN = 0; fpsShown = 0;
-  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; dustT = 0; contextLost = false; shakeV = V();
+  autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; dustT = 0; contextLost = false; shakeV = V(); procT = 0;
   /** микро-замедление времени на попадании: главный источник «дорогого» ощущения стрельбы */
   hitStop = 0;
 
@@ -1131,6 +1131,8 @@ export class Engine {
     }
     this.hudT2 += real;
     if (this.hudT2 > 0.1) { this.hudT2 = 0; this.publishHud(G); }
+    // процедурка: автозавершение по приближению к маркеру (1 Гц достаточно)
+    this.procT = (this.procT ?? 0) + real; if (this.procT > 1) { this.procT = 0; (G as any).tickProcQuests?.(this.curP.x, this.curP.z); }
     const isBun = this.curArea?.kind === 'bunker' && this.curArea && Math.hypot(this.curArea.x - px, this.curArea.z - pz) < 12;
     const area = isBun ? 'bunker' : this.curArea?.kind === 'settlement' ? 'settlement' : this.curArea?.kind === 'ruin' ? 'ruin' : 'wild';
     const arch = (this.curArea as any)?.archetype as string | undefined;
@@ -1251,6 +1253,8 @@ export class Engine {
     const markers: any[] = [];
     if (G.settings.markers) {
       for (const [id, def] of Object.entries(QUESTS)) if ((def as any).markers) markers.push(...(def as any).markers(G.quests[id], (k: string) => G.flag(k)));
+      // процедурные поручения — метки из store.procQuests
+      for (const [id, q] of Object.entries(G.quests)) if (id.startsWith('proc_') && q.status === 'active') { const pd = (G as any).procQuests?.[id]; if (pd) markers.push({ ...pd.target }); }
     }
     const enemies: { x: number; z: number }[] = [];
     if (G.hasPerk('observer') || this.threat > 0) for (const a of ctx.actors as Set<Actor>) if (!a.dead && a.faction === 'hostile' && a.curP.distanceTo(this.curP) < 60 && (G.hasPerk('observer') || a.state === 'combat')) enemies.push({ x: a.curP.x, z: a.curP.z });

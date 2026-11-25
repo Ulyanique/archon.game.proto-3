@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGame, useHud, type HitKind } from '@/game/store';
 import { ITEMS } from '@/game/data';
-import { QUESTS } from '@/game/content';
+import { questTitle } from '@/game/content';
 import { areasNear } from '@/game/terrain';
 import { Bar } from './kit';
 import { cn } from '@/utils/cn';
@@ -153,7 +153,7 @@ export function HUD() {
         <div className="text-[#7d8a82]">{fmtTime(g.time)} · {Math.round(g.hunger) > 70 ? 'голод ' : ''}{Math.round(g.thirst) > 70 ? 'жажда' : ''}</div>
         {q && qid && (
           <div className="mt-3 border-l-2 border-[#e3a23c] bg-black/40 px-2 py-1">
-            <div className="text-[10px] uppercase tracking-widest text-[#e3a23c]">{QUESTS[qid]?.title}</div>
+            <div className="text-[10px] uppercase tracking-widest text-[#e3a23c]">{questTitle(qid)}</div>
             <div className="text-[11px] leading-4 text-[#b8c4bc]">{q.notes[q.notes.length - 1]}</div>
           </div>
         )}
