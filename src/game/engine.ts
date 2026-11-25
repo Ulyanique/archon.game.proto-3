@@ -1109,6 +1109,8 @@ export class Engine {
     for (const ac of ctx.actors as Set<Actor>) ac.render(a);
     this.combat.updateVisual(); this.combat.update(real);
     this.fx.update(real);
+    // аномалии пульс (только glow, без света — дешево)
+    for (const ch of (this.mgr as any).chunks?.values?.() ?? []) for (const e of (ch as any).ents ?? []) if (e.userData?.pod) { const p = e.userData.pod; const ph = p.ph + this.clock * 1.2; p.glow.material.opacity = 0.16 + Math.sin(ph) * 0.07; p.glow.scale.setScalar(p.s * (2.7 + Math.sin(ph * 1.1) * 0.3)); }
     // свет и небо
     this.skyT -= real;
     if (this.skyT <= 0) { this.skyT = 0.4; this.applySky(G); }
