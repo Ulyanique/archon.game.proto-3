@@ -16,24 +16,22 @@ import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terra
 import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
 import { newRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
 import { Weapons } from './weapons';
+import { Interaction } from './interaction';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
-import { getDialogue, RADIO_LINES } from './content';
+import { RADIO_LINES } from './content';
 import type { Door } from './entities';
 
 const Q = {
   low: { pr: 1, shadow: 0, R: 3 }, medium: { pr: 1.25, shadow: 1024, R: 4 }, high: { pr: 1.5, shadow: 2048, R: 5 }, ultra: { pr: 2, shadow: 4096, R: 6 },
 };
 const STEP = 1 / 60;
-const LOCKS: Record<string, { name: string; keycard?: boolean; hack?: number; pick?: number }> = {
-  door_bunker: { name: 'Шлюз Ω-3', keycard: true, hack: 45, pick: 55 },
-};
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 export class Engine {
   renderer!: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(75, 1, 0.1, 7000);
   container!: HTMLElement; canvas!: HTMLCanvasElement;
-  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons;
+  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons; interaction!: Interaction;
   sky!: THREE.Mesh; sun!: THREE.DirectionalLight; hemi!: THREE.HemisphereLight; flash!: THREE.SpotLight; lampLights: THREE.PointLight[] = [];
   inited = false; running = false; raf = 0; last = 0; acc = 0; alpha = 0;
   // игрок
@@ -64,6 +62,7 @@ export class Engine {
     bus.on('companion:dismiss', () => this.dismissMira());
     bus.on('world:power', () => this.lampT = 0);
     this.weapons = new Weapons(this as any);
+    this.interaction = new Interaction(this as any);
   }
 
   // ======================= ИНИЦИАЛИЗАЦИЯ =======================
@@ -619,180 +618,25 @@ export class Engine {
     this.vmKick = 1;
   }
 
-  // ======================= ВЗАИМОДЕЙСТВИЕ =======================
-  findTarget() {
-    const o = this.camera.position, d = this.lookDir();
-    const wall = this.physics.cast(o, d, 4.2, this.playerCol);
-    const wallT = wall ? wall.toi : 4.2;
-    const G = useGame.getState();
-    const seeHidden = G.hasPerk('observer');
-    let best: any = null, bs = 1e9;
-    for (const it of ctx.interactables as Set<any>) {
-      if (it.hidden?.()) continue;
-      const pos: THREE.Vector3 = it.pos();
-      const rel = pos.clone().sub(o);
-      const t = rel.dot(d);
-      if (t < 0 || t > 4.2) continue;
-      const perp = rel.sub(d.clone().multiplyScalar(t)).length();
-      if (perp > it.radius * 0.7 + 0.25) continue;
-      if (t > wallT + it.radius + 0.3) continue;
-      const sc = perp + t * 0.15;
-      if (sc < bs) { bs = sc; best = it; }
-    }
-    void seeHidden;
-    this.propHint = null;
-    if (!best && wall && wall.ref?.type === 'prop' && wall.toi < 3.4 && !this.heldProp) this.propHint = wall.ref.obj as Prop;
-    return best;
-  }
-  interact() {
-    if (this.heldProp) { this.dropHeld(); return; }
-    const t = this.target ?? this.findTarget();
-    if (t) { this.audio.click(); t.use(); }
-  }
-
-  talkTo(a: Actor) {
-    const G = useGame.getState();
-    const spec = a.spec; if (!spec) return;
-    const dlg = getDialogue(spec.dialogue);
-    const entry = dlg.entry ? dlg.entry() : 'start';
-    ctx.talkingTo = a.id;
-    G.setUi({ dialogue: { npcId: a.id, name: a.name, node: entry, role: a.role, dlg: spec.dialogue, trader: spec.trader } });
-    const node = dlg.nodes[entry]; node?.enter?.();
-  }
-  openTerminal(id: string, content: string) {
-    const G = useGame.getState();
-    G.setUi({ terminal: { id, content } });
-    this.audio.ui('tick');
-    void G;
-  }
-  openContainer(id: string, name: string, lock: number) {
-    const G = useGame.getState(); const st = ctx.ws.containers[id];
-    if (!st) return;
-    if (!st.unlocked) {
-      const r = G.check('lockpicking', lock);
-      if (r === 'fail') { G.notify('Замок не поддаётся. Попробуйте ещё раз.', 'bad'); this.audio.ui('bad'); return; }
-      st.unlocked = true;
-      if (r === 'partial') {
-        if (G.count('lockpicks') > 0) { G.removeItem('lockpicks', 1); G.notify('Замок вскрыт, но отмычка сломалась', 'info'); }
-        else G.notify('Замок вскрыт — грубо и шумно', 'info');
-        ctx.noise?.(this.curP, 25);
-      } else { G.notify('Замок вскрыт', 'good'); G.giveXp(15, 'взлом замка'); }
-      this.audio.ui('good');
-    }
-    G.setUi({ loot: { id, name } });
-  }
-  useDoor(d: Door) {
-    const G = useGame.getState();
-    if (d.locked) { G.setUi({ lock: { doorId: d.id, name: LOCKS[d.id]?.name ?? 'Замок' } }); return; }
-    d.toggle();
-  }
-  lockMethods(doorId: string) {
-    const G = useGame.getState(); const L = LOCKS[doorId]; if (!L) return [];
-    const out: { id: string; label: string; ok: boolean; chance?: number }[] = [];
-    if (L.keycard) out.push({ id: 'keycard', label: 'Приложить ключ-карту «Ω-3»', ok: G.count('keycard') > 0 });
-    if (L.hack) out.push({ id: 'hack', label: `Взломать панель доступа [Взлом систем ${L.hack}]`, ok: true, chance: G.chance('hacking', L.hack) });
-    if (L.pick) out.push({ id: 'pick', label: `Вскрыть механический замок [Взлом замков ${L.pick}]`, ok: true, chance: G.chance('lockpicking', L.pick) });
-    out.push({ id: 'terminal', label: 'Найти внешний терминал шлюза… (закрыть)', ok: true });
-    return out;
-  }
-  useLock(doorId: string, method: string): string {
-    const G = useGame.getState(); const L = LOCKS[doorId]; const d = ctx.doors.get(doorId);
-    if (!L || !d) return '';
-    const open = (txt: string, xp: number) => { d.unlock(); d.toggle(true); G.setFlag('bunkerOpened', true); G.closeUi(); G.notify(txt, 'good'); if (xp) G.giveXp(xp, 'шлюз открыт'); };
-    if (method === 'keycard') { if (!G.count('keycard')) return 'У вас нет ключ-карты.'; open('Карта принята. Шлюз открывается.', 120); return ''; }
-    if (method === 'hack') {
-      const r = G.check('hacking', L.hack!);
-      if (r === 'full') { open('Панель взломана. Шлюз открывается.', 150); return ''; }
-      if (r === 'partial') { open('Шлюз открыт, но сработала тихая тревога!', 90); this.alarm(); return ''; }
-      this.damagePlayer(6, 'shock'); return 'Панель ударила током. Взлом не удался (-6 здоровья).';
-    }
-    if (method === 'pick') {
-      const r = G.check('lockpicking', L.pick!);
-      if (r === 'full') { open('Замок поддался. Шлюз открывается.', 130); return ''; }
-      if (r === 'partial') { open('Шлюз открыт, но замок сорвал сигнализацию!', 80); this.alarm(); return ''; }
-      return 'Отмычка соскочила. Замок упорствует.';
-    }
-    G.closeUi(); return '';
-  }
-  alarm() {
-    useGame.getState().notify('ТРЕВОГА! Системы безопасности активированы', 'bad');
-    for (const a of ctx.actors as Set<Actor>) if (a.faction === 'hostile' && !a.dead && a.curP.distanceTo(this.curP) < 80 && a.state !== 'combat') { a.state = 'investigate'; a.noisePos.copy(this.curP); a.stateT = 0; }
-    this.audio.alert(this.curP);
-  }
-  inspectGenerator(id: string) {
-    const G = useGame.getState();
-    if (id !== 'gen_main') { G.notify('Генератор гудит ровно. Кому-то повезло.'); return; }
-    if (G.flag('genInspected')) { G.notify('Генератор исправен. Нагрузка падает на линии «ШЛЮЗ-4».'); return; }
-    const r = G.check('repair', 30);
-    if (r === 'fail') { G.notify('Вы смотрите на генератор. Генератор смотрит на вас. Никто ничего не понял.', 'info'); return; }
-    G.setFlag('genInspected', true);
-    G.notify(r === 'full' ? 'Генератор исправен — энергия уходит по линии «ШЛЮЗ-4» на северо-восток.' : 'Генератор вроде исправен. Но что-то не так с линией.', 'good');
-    G.giveXp(40, 'осмотр генератора');
-    if (G.quests.darkgrid) G.advanceQuest('darkgrid', 2, 'Генератор исправен. Энергию «съедает» линия «ШЛЮЗ-4» — нужен терминал или Тихон, чтобы узнать, куда она ведёт.');
-  }
-  sleep() {
-    const G = useGame.getState();
-    if (this.threat >= 1) { G.notify('Слишком опасно, чтобы спать.', 'bad'); return; }
-    useGame.setState({ time: (G.time + 480) % 1440, hunger: Math.min(100, G.hunger + 12), thirst: Math.min(100, G.thirst + 15), hp: G.maxHp() });
-    ctx.hour = ((G.time + 480) / 60) % 24;
-    this.stamina = 100;
-    G.notify('Вы проспали 8 часов. Здоровье восстановлено.', 'good');
-    this.save('auto');
-  }
-  travelTo(x: number, z: number, dist: number) {
-    const G = useGame.getState();
-    if (this.threat > 0) { G.notify('Нельзя уходить в разгар опасности', 'bad'); return; }
-    this.dropHeld();
-    for (let i = 0; i < 6; i++) this.mgr.update(x, z, 40);
-    const y = heightAt(x, z) + 1.4;
-    this.playerBody.setTranslation({ x, y, z }, true); this.playerBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    this.curP.set(x, y, z); this.prevP.copy(this.curP);
-    const mins = Math.max(2, dist / 60);
-    useGame.setState({ time: (G.time + mins) % 1440, hunger: Math.min(100, G.hunger + dist * 0.006), thirst: Math.min(100, G.thirst + dist * 0.008) });
-    G.closeUi(); G.notify(`Вы добрались пешим маршрутом (${Math.round(mins)} мин.)`, 'info');
-  }
-  toggleTurrets() {
-    const G = useGame.getState();
-    ctx.turretsOff = !ctx.turretsOff; ctx.ws.misc.turretsOff = ctx.turretsOff;
-    G.notify(ctx.turretsOff ? 'Турели обесточены' : 'Турели снова активны', ctx.turretsOff ? 'good' : 'bad');
-    if (ctx.turretsOff && !G.flag('breakerUsed')) { G.setFlag('breakerUsed', true); G.giveXp(60, 'тихое отключение турелей'); }
-    this.audio.door(this.curP);
-  }
-  recruitMira(silent = false) {
-    for (const a of ctx.actors as Set<Actor>) if (a.id === 'npc_mira') { a.dead = true; a.dispose(); ctx.actors.delete(a); }
-    ctx.companion?.dispose();
-    const x = this.curP.x - 2, z = this.curP.z - 2;
-    const c = new Actor({ id: 'companion_mira', name: 'Мира', type: 'companion', x, z });
-    ctx.companion = c; ctx.actors.add(c); c.chunk = '';
-    useGame.setState({ companionPresent: true });
-    if (!silent) this.audio.ui('good');
-  }
-  dismissMira() {
-    if (ctx.companion) { ctx.companion.dispose(); ctx.actors.delete(ctx.companion); ctx.companion = null; }
-    this.mgr.refreshAt(0, -68);
-  }
-  dropItem(id: string, qty: number) {
-    const G = useGame.getState();
-    if (!G.removeItem(id, qty)) return;
-    const d = this.lookDir();
-    const p = new Prop('loose_' + this.loose++, 'pickup', this.camera.position.x + d.x * 1.2, this.camera.position.y - 0.3, this.camera.position.z + d.z * 1.2, this.yaw);
-    p.itemId = id; p.qty = qty; ctx.props.set(p.id, p);
-    ctx.interactables.add({ id: p.id, kind: 'pickup', prop: p, chunk: '', pos: () => p.curP, radius: 0.6, hidden: () => !ctx.props.has(p.id), label: () => `Подобрать: ${ITEMS[id].name}${qty > 1 ? ' ×' + qty : ''}`, use: () => { G.addItem(id, qty); ctx.removeProp(p, false); this.audio.ui('tick'); } });
-    if (G.equipped.weapon === id && G.count(id) < 1) this.buildViewModel();
-  }
-  removeProp(p: Prop, rec: boolean) {
-    ctx.props.delete(p.id);
-    const ch = this.mgr.chunks.get(p.home);
-    if (ch) ch.props = ch.props.filter((x) => x !== p);
-    if (rec && p.home) ctx.ws.props[p.id] = { x: 0, y: 0, z: 0, removed: true };
-    if (this.heldProp === p) this.dropHeld();
-    p.dispose();
-  }
-  spawnDebris(pos: THREE.Vector3) {
-    const p = new Prop('loose_' + this.loose++, 'debris', pos.x + (Math.random() - 0.5), pos.y + 0.4, pos.z + (Math.random() - 0.5), Math.random() * 3);
-    p.life = 10 + Math.random() * 6; p.body.setLinvel({ x: (Math.random() - 0.5) * 5, y: 2 + Math.random() * 3, z: (Math.random() - 0.5) * 5 }, true);
-    ctx.props.set(p.id, p);
-  }
+  // ======================= ВЗАИМОДЕЙСТВИЕ (делегировано в Interaction) =======================
+  findTarget() { return this.interaction.findTarget(); }
+  interact() { return this.interaction.interact(); }
+  talkTo(a: Actor) { return this.interaction.talkTo(a); }
+  openTerminal(id: string, content: string) { return this.interaction.openTerminal(id, content); }
+  openContainer(id: string, name: string, lock: number) { return this.interaction.openContainer(id, name, lock); }
+  useDoor(d: Door) { return this.interaction.useDoor(d); }
+  lockMethods(doorId: string) { return this.interaction.lockMethods(doorId); }
+  useLock(doorId: string, method: string) { return this.interaction.useLock(doorId, method); }
+  alarm() { return this.interaction.alarm(); }
+  inspectGenerator(id: string) { return this.interaction.inspectGenerator(id); }
+  sleep() { return this.interaction.sleep(); }
+  travelTo(x: number, z: number, dist: number) { return this.interaction.travelTo(x, z, dist); }
+  toggleTurrets() { return this.interaction.toggleTurrets(); }
+  recruitMira(silent?: boolean) { return this.interaction.recruitMira(silent); }
+  dismissMira() { return this.interaction.dismissMira(); }
+  dropItem(id: string, qty: number) { return this.interaction.dropItem(id, qty); }
+  removeProp(p: Prop, rec: boolean) { return this.interaction.removeProp(p, rec); }
+  spawnDebris(pos: THREE.Vector3) { return this.interaction.spawnDebris(pos); }
 
   /**
    * Хитстоп на попадании. Замедление пропорционально значимости события:
