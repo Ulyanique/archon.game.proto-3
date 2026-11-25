@@ -4,6 +4,7 @@ import { Physics, RAPIER } from './physics';
 import { ctx, newWorldState } from './ctx';
 import { exposurePerSecond, sicknessDamage, nearestZone, RAD_SICK_AT, RAD_CRITICAL_AT } from './radiation';
 import { wearPerShot, dmgFactor, jamChance } from './durability';
+import { tacticalAp, apCostFor, movementSpreadFactor, FOCUS_COST, OVERWATCH_COST, FOCUS_SPREAD, FOCUS_DMG, OVERWATCH_SPREAD, OVERWATCH_DMG } from './tactics';
 import { useGame, useHud, isUiOpen, type Character } from './store';
 import { ITEMS, type WeaponStats } from './data';
 import { ChunkManager } from './world';
@@ -49,7 +50,7 @@ export class Engine {
   fireT = 0; reloadT = 0; reloadWpn = ''; swapT = 0; vm = new THREE.Group(); vmId = ''; vmKick = 0; meleeT = 0;
   heldProp: Prop | null = null; holdDist = 2;
   // тактика
-  tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0 };
+  tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0, focus: false, overwatch: false };
   // мир
   clock = 0; hudT = 0; senseT = 0; threat = 0; threatSmooth = 0; areaName = ''; curArea: Area | null = null; loose = 0; fpsAcc = 0; fpsN = 0; fpsShown = 0;
   autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; contextLost = false; shakeV = V();
@@ -209,7 +210,7 @@ export class Engine {
     ctx.ws = load ? load.ws : newWorldState();
     ctx.machinesDisabled = !!ctx.ws.misc.machinesDisabled; ctx.machinesFriendly = !!ctx.ws.misc.machinesFriendly; ctx.turretsOff = !!ctx.ws.misc.turretsOff;
     this.heldProp = null; ctx.heldProp = null; this.alive = true; ctx.player.alive = true;
-    this.tact.on = false; this.reloadT = 0; this.fireT = 0; this.crouched = false; this.halfH = 0.45;
+    this.tact.on = false; this.tact.focus = false; this.tact.overwatch = false; this.reloadT = 0; this.fireT = 0; this.crouched = false; this.halfH = 0.45;
     this.yaw = load?.player.yaw ?? 0; this.pitch = load?.player.pitch ?? 0; this.stamina = load?.player.stamina ?? 100; this.playTime = load?.misc?.playTime ?? 0;
     const sx = load?.player.x ?? 0, sz = load?.player.z ?? -28;
     let sy = load?.player.y ?? heightAt(sx, sz) + 1.2;
@@ -288,6 +289,8 @@ export class Engine {
       case 'menu': G.setUi({ panel: 'character' }); break;
       case 'tactical': this.toggleTactical(); break;
       case 'endTurn': if (this.tact.on) this.endTurn(); break;
+      case 'focus': if (e.type === 'keydown') this.tactFocus(); break;
+      case 'overwatch': if (e.type === 'keydown') this.tactOverwatch(); break;
       case 'flashlight': this.flashOn = !this.flashOn; this.audio.click(); break;
     }
   }
@@ -364,7 +367,7 @@ export class Engine {
     // тактика: таймеры реального времени
     if (this.tact.on) {
       if (this.tact.act > 0) this.tact.act -= real;
-      if (this.tact.phase === 'enemy') { this.tact.enemyT -= real; if (this.tact.enemyT <= 0) { this.tact.phase = 'player'; this.tact.ap = this.tact.maxAp; G.notify('Ваш ход', 'good'); } }
+      if (this.tact.phase === 'enemy') { this.tact.enemyT -= real; if (this.tact.overwatch && this.tact.enemyT < 1.8 && this.tact.enemyT > 1.6) this.tryOverwatchShot(); if (this.tact.enemyT <= 0) { this.tact.phase = 'player'; this.tact.ap = this.tact.maxAp; this.tact.overwatch = false; G.notify('Ваш ход', 'good'); } }
       else if (this.tact.ap <= 0.01 && this.tact.act <= 0 && this.grounded) this.endTurn();
     }
     this.pad = pad;
@@ -602,7 +605,7 @@ export class Engine {
   tactCost(cost: number): boolean {
     if (!this.tact.on) return true;
     if (this.tact.phase !== 'player') return false;
-    const need = cost - (useGame.getState().hasPerk('fast_reflex') ? 0.5 : 0);
+    const need = apCostFor(cost, useGame.getState().hasPerk('fast_reflex'));
     if (this.tact.ap < need) { useGame.getState().notify('Недостаточно очков действий', 'bad'); this.fireT = 0.3; return false; }
     this.tact.ap -= need; this.tact.act = 0.55;
     return true;
@@ -611,18 +614,50 @@ export class Engine {
     const G = useGame.getState();
     if (this.tact.on) { this.tact.on = false; G.notify('Реальное время'); return; }
     this.tact.on = true; this.tact.phase = 'player';
-    this.tact.maxAp = 8 + Math.floor(G.character.special.AGI / 2) + (G.hasPerk('fast_reflex') ? 2 : 0); this.tact.ap = this.tact.maxAp; this.tact.act = 0;
-    G.notify('Тактический режим: время идёт, пока вы действуете. Enter — закончить ход.', 'good');
+    this.tact.maxAp = tacticalAp(G.character.special.AGI, G.hasPerk('fast_reflex')); this.tact.ap = this.tact.maxAp; this.tact.act = 0; this.tact.focus = false; this.tact.overwatch = false;
+    G.notify('Тактический режим: время идёт, пока вы действуете. Enter — закончить ход. Q — прицел (1 ОД), V — овервотч (3 ОД).', 'good');
   }
-  endTurn() { if (!this.tact.on || this.tact.phase !== 'player') return; this.tact.phase = 'enemy'; this.tact.enemyT = 2.6; this.tact.act = 0; useGame.getState().notify('Ход противников…'); }
+  endTurn() { if (!this.tact.on || this.tact.phase !== 'player') return; this.tact.phase = 'enemy'; this.tact.enemyT = 2.6; this.tact.act = 0; this.tact.focus = false; useGame.getState().notify(this.tact.overwatch ? 'Овервотч — ждём движения врага…' : 'Ход противников…'); }
+  tactFocus() {
+    if (!this.tact.on || this.tact.phase !== 'player') return;
+    if (this.tact.focus) { useGame.getState().notify('Уже целитесь — следующий выстрел усилен', 'good'); return; }
+    if (!this.tactCost(FOCUS_COST)) return;
+    this.tact.focus = true; useGame.getState().notify('Прицеливание: следующий выстрел ×0.5 разброс, ×1.5 урон (1 ОД)', 'good');
+  }
+  tactOverwatch() {
+    if (!this.tact.on || this.tact.phase !== 'player') return;
+    if (this.tact.overwatch) { useGame.getState().notify('Овервотч уже активен', 'good'); return; }
+    if (!this.tactCost(OVERWATCH_COST)) return;
+    this.tact.overwatch = true; useGame.getState().notify('Овервотч: авто-выстрел в ход врага (3 ОД)', 'good');
+  }
+  tryOverwatchShot() {
+    if (!this.tact.on || !this.tact.overwatch || this.tact.phase !== 'enemy') return;
+    const G = useGame.getState(); const { id, w } = this.weapon();
+    if (!id || !w || w.kind !== 'gun') return;
+    if ((G.mags[id] ?? 0) <= 0) return;
+    // ищем ближайшего видимого врага
+    let best: Actor | null = null; let bestD = Infinity;
+    for (const a of (ctx.actors as Set<Actor>)) { if (a.dead || a.faction !== 'hostile') continue; const d = a.chestPos().distanceTo(this.camera.position); if (d > 55) continue; const dir = a.chestPos().sub(this.camera.position).normalize(); const hit = this.physics.cast(this.camera.position, dir, d + 1, this.playerCol); if (hit?.ref?.type === 'actor' && (hit.ref.obj as Actor) === a && d < bestD) { best = a; bestD = d; } }
+    if (!best) return;
+    this.tact.overwatch = false;
+    // авто-прицел на цель
+    const o = this.camera.position.clone(); const dir0 = best.chestPos().sub(o).normalize();
+    const spread = this.effectiveSpread(w) * OVERWATCH_SPREAD * Math.PI / 180; const wearMul = dmgFactor(G.durability[id] ?? 100) * OVERWATCH_DMG;
+    const right = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = V().crossVectors(right, dir0).normalize();
+    for (let i = 0; i < w.pellets; i++) { const r = Math.sqrt(Math.random()) * spread, a = Math.random() * 6.283; const d = dir0.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize(); this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: wearMul }); }
+    G.setMag(id, Math.max(0, (G.mags[id] ?? 0) - 1)); G.wearWeapon(id, wearPerShot(w));
+    this.fireT = 0.4; this.audio.shot(undefined, w.snd, !!w.energy); this.kick += w.recoil * 0.9; this.bloom += 1.2 * w.recoil; addRecoil(this.recoil, w.recoil, false);
+    G.notify('Овервотч — огонь!', 'good');
+  }
 
   effectiveSpread(w: WeaponStats): number {
     const G = useGame.getState();
     const skill = G.skill(w.skill) / 100;
     let s = w.spread * (1.55 - skill) * (1 - (G.character.special.PER - 5) * 0.02);
     if (this.aim) s *= G.hasPerk('sniper') ? 0.25 : 0.5;
+    if (this.tact.focus) s *= FOCUS_SPREAD;
     if (this.crouched) s *= 0.8;
-    s *= 1 + Math.min(2, this.speedNow * 0.18) * (this.aim ? 0.5 : 1);
+    s *= movementSpreadFactor(this.speedNow, this.aim, this.tact.on);
     if (!this.grounded) s *= 2.5;
     return s + this.bloom * 0.35;
   }
@@ -636,7 +671,9 @@ export class Engine {
     const o = this.camera.position.clone();
     const dir0 = this.lookDir();
     const spread = this.effectiveSpread(w) * Math.PI / 180;
-    const wearMul = dmgFactor(wear);
+    let dmgMul0 = dmgFactor(wear);
+    if (this.tact.focus) { dmgMul0 *= FOCUS_DMG; this.tact.focus = false; }
+    const wearMul = dmgMul0;
     const right = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = V().crossVectors(right, dir0).normalize();
     for (let i = 0; i < w.pellets; i++) {
       const r = Math.sqrt(Math.random()) * spread, a = Math.random() * 6.283;
@@ -1186,12 +1223,26 @@ export class Engine {
     }
     const enemies: { x: number; z: number }[] = [];
     if (G.hasPerk('observer') || this.threat > 0) for (const a of ctx.actors as Set<Actor>) if (!a.dead && a.faction === 'hostile' && a.curP.distanceTo(this.curP) < 60 && (G.hasPerk('observer') || a.state === 'combat')) enemies.push({ x: a.curP.x, z: a.curP.z });
+    // подсветка укрытий в тактике: ближайший проп/стена между игроком и врагом
+    let covers: { x: number; z: number }[] = [];
+    if (this.tact.on) {
+      // лёгкая эвристика: пропы в радиусе 12м, которые перекрывают LOS к любому врагу — считаем укрытием
+      const hostiles = [...(ctx.actors as Set<Actor>)].filter(a => !a.dead && a.faction === 'hostile');
+      for (const pr of (ctx.props.values() as any as Iterable<Prop>)) {
+        const d0 = pr.curP.distanceTo(this.curP); if (d0 > 12 || d0 < 1.5) continue;
+        // проверяем, что проп между игроком и хотя бы одним врагом по XZ
+        let isCover = false;
+        for (const a of hostiles) { const de = a.curP.distanceTo(this.curP); if (de < 8) continue; const mid = pr.curP; const toA = a.curP.clone().sub(this.curP); const toP = mid.clone().sub(this.curP); const proj = toP.dot(toA) / Math.max(1, toA.lengthSq()); if (proj < 0.05 || proj > 0.95) continue; const perp = toP.clone().sub(toA.clone().multiplyScalar(proj)); if (perp.length() < 2.5) { isCover = true; break; } }
+        if (isCover) covers.push({ x: pr.curP.x, z: pr.curP.z });
+        if (covers.length >= 6) break;
+      }
+    }
     useHud.setState({
       mag, reserve, weapon: id ? ITEMS[id].name : 'Кулаки', interact: label, interactLocked: locked, threat: this.threat, aim: this.aim, yaw: this.yaw,
       px: this.curP.x, pz: this.curP.z, py: this.curP.y, tactical: this.tact.on, ap: Math.round(this.tact.ap * 10) / 10, maxAp: this.tact.maxAp, phase: this.tact.phase,
       targets, locked: this.locked, reloading: this.reloadT > 0, flash: this.flashOn, area: this.areaName, markers, enemies, fps: this.fpsShown, chunks: this.mgr.count,
       bodies: this.physics.world.bodies.len(), held: this.heldProp ? 'объект' : null, speed: this.speedNow,
-      stamina: this.stamina, awareness: ctx.awareness ?? 0,
+      stamina: this.stamina, awareness: ctx.awareness ?? 0, focus: this.tact.focus, overwatch: this.tact.overwatch, covers,
       hitMark: Math.max(0, useHud.getState().hitMark - 1),
     });
   }
