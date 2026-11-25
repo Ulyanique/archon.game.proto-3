@@ -229,6 +229,13 @@ function QuestsTab() {
       {q && sel && (
         <Panel title={questTitle(sel)}>
           <p className="mb-3 text-sm leading-6 text-[#b8c4bc]">{questDesc(sel)}</p>
+          {sel.startsWith('proc_') && (g as any).procQuests?.[sel] && (
+            <div className="mb-3 flex flex-wrap gap-2 text-[11px]">
+              <Tag color="#e3a23c">Сложность {((g as any).procQuests[sel].diff)} </Tag>
+              <Tag color="#7aa8ff">{(g as any).procQuests[sel].target.x}, {(g as any).procQuests[sel].target.z}</Tag>
+              <Tag color="#5fd9a0">{(g as any).procQuests[sel].reward.map((r: any) => `${r.id}×${r.qty}`).join(', ')}</Tag>
+            </div>
+          )}
           <div className="space-y-2">{q.notes.map((n, i) => <div key={i} className={cn('border-l-2 pl-2 text-sm', i === q.notes.length - 1 && q.status === 'active' ? 'border-[#e3a23c] text-[#f0d8a8]' : 'border-[#2a3630] text-[#9fb0a6]')}>{n}</div>)}</div>
           {q.outcome && <div className="mt-3 border border-[#5fd9a0]/40 bg-[#5fd9a0]/5 p-2 text-sm text-[#8fe8c0]">Итог: {OUT[q.outcome] ?? q.outcome}</div>}
           {sel === 'darkgrid' && q.status === 'active' && (

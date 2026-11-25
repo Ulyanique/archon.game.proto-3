@@ -460,7 +460,7 @@ export class Chunk {
       if (Math.abs(tx - (this.cx * CHUNK + 32)) > 48 || Math.abs(tz - (this.cz * CHUNK + 32)) > 48) continue;
       const y = heightAt(tx, tz) + 0.1;
       const kind: string = def.template;
-      if (kind === 'fetch') this.spec.props.push({ id: `pm_${id}`, kind: 'crate', x: tx, z: tz, y, ry: 0 });
+      if (kind === 'fetch') this.spec.containers.push({ id: `pm_${id}`, name: 'Ящик с припасами', x: tx, z: tz, ry: 0, lock: 0, loot: def.reward.map((r: any) => ({ ...r })) });
       if (kind === 'clear') {
         for (let k = 0; k < 2; k++) this.spec.props.push({ id: `pm_${id}_${k}`, kind: 'barrelExp', x: tx + (k ? 1.2 : -1.2), z: tz, y, ry: 0 });
         const rng = mulberry32(hash2(tx, tz, 9) * 1e9);
