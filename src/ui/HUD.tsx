@@ -105,6 +105,7 @@ export function HUD() {
     mag: x.mag, reserve: x.reserve, weapon: x.weapon, reloading: x.reloading, flash: x.flash,
     locked: x.locked, contextLost: x.contextLost, area: x.area, fps: x.fps, chunks: x.chunks, bodies: x.bodies,
     stamina: x.stamina, awareness: x.awareness, ap: x.ap, maxAp: x.maxAp, hurtDir: x.hurtDir, radRate: x.radRate,
+    focus: x.focus, overwatch: x.overwatch, covers: x.covers, markers: x.markers, enemies: x.enemies,
   })));
   const g = useGame(useShallow((x) => ({
     hp: x.hp, hunger: x.hunger, thirst: x.thirst, time: x.time, credits: x.credits, rad: x.rad,

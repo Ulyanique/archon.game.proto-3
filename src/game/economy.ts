@@ -3,8 +3,6 @@
 // но базовые ставки заданы здесь и покрыты тестами (как durability/radiation/tactics).
 // Паттерн тот же — store только дёргает эти функции.
 
-import type { SkillKey } from './data';
-
 export const SLEEP_BASE = 35; // ночёвка 8 ч у торговца (комната, охрана)
 export const RAD_SCRUB_BASE = 75; // полная дезактивация у медика
 export const TRAIN_BASE = 160; // платное обучение: +1 ранг навыка за кредиты

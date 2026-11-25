@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
 import { repairCost } from './durability';
 import { skillCostFor, skillCap } from './skills';
-import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost, SLEEP_BASE, RAD_SCRUB_BASE, TRAIN_BASE } from './economy';
+import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost } from './economy';
 import { bus } from './bus';
 
 export interface Character {
