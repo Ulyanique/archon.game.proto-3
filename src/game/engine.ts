@@ -17,6 +17,7 @@ import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
 import { newRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
 import { Weapons } from './weapons';
 import { Interaction } from './interaction';
+import { Movement } from './movement';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
 import { RADIO_LINES } from './content';
@@ -31,7 +32,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export class Engine {
   renderer!: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(75, 1, 0.1, 7000);
   container!: HTMLElement; canvas!: HTMLCanvasElement;
-  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons; interaction!: Interaction;
+  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons; interaction!: Interaction; movement!: Movement;
   sky!: THREE.Mesh; sun!: THREE.DirectionalLight; hemi!: THREE.HemisphereLight; flash!: THREE.SpotLight; lampLights: THREE.PointLight[] = [];
   inited = false; running = false; raf = 0; last = 0; acc = 0; alpha = 0;
   // игрок
@@ -63,6 +64,7 @@ export class Engine {
     bus.on('world:power', () => this.lampT = 0);
     this.weapons = new Weapons(this as any);
     this.interaction = new Interaction(this as any);
+    this.movement = new Movement(this as any);
   }
 
   // ======================= ИНИЦИАЛИЗАЦИЯ =======================
@@ -468,8 +470,8 @@ export class Engine {
     for (const a of ctx.actors as Set<Actor>) a.snap();
     ctx.companion?.snap();
     this.prevP.copy(this.curP);
-    this.playerStep(h);
-    this.holdStep(h);
+    this.movement.playerStep(h);
+    this.movement.holdStep(h);
     for (const d of ctx.doors.values() as Iterable<Door>) d.step(h);
     this.physics.step();
     const t = this.playerBody.translation(); this.curP.set(t.x, t.y, t.z);
@@ -481,95 +483,9 @@ export class Engine {
     this.combat.step(h); this.combat.step2(h);
   }
 
-  playerStep(h: number) {
-    const G = useGame.getState();
-    const b = this.playerBody, v = b.linvel(), t = b.translation();
-    const feetOff = this.halfH + 0.35;
-    const down = this.physics.cast(V(t.x, t.y, t.z), V(0, -1, 0), feetOff + 0.16, this.playerCol);
-    const was = this.grounded;
-    this.grounded = !!down && down.normal.y > 0.5 && v.y < 2.5;
-    if (!this.grounded) { this.airVy = Math.min(this.airVy, v.y); }
-    if (this.grounded && !was) {
-      const impact = -this.airVy;
-      this.landT = 0; this.landVy = Math.max(0, impact);
-      if (impact > 9) {
-        const dmg = (impact - 9) * 7 * (G.hasPerk('survivor') ? 0.5 : 1) * (1 - G.character.special.END * 0.03);
-        this.damagePlayer(dmg, 'fall');
-        this.audio.thud(this.camera.position, 1.5);
-      } else if (impact > 3) this.audio.thud(this.camera.position, 0.4);
-      this.airVy = 0;
-    }
-    if (this.grounded) { this.coyote = 0.12; this.airVy = 0; } else this.coyote -= h;
-    this.jumpBuf -= h;
-    // приседание
-    const wantCrouch = this.held('crouch');
-    if (wantCrouch && !this.crouched) { this.playerCol.setHalfHeight(0.2); b.setTranslation({ x: t.x, y: t.y - 0.25, z: t.z }, true); this.halfH = 0.2; this.crouched = true; }
-    else if (!wantCrouch && this.crouched) {
-      const up = this.physics.cast(V(t.x, t.y, t.z), V(0, 1, 0), 0.9, this.playerCol);
-      if (!up) { this.playerCol.setHalfHeight(0.45); b.setTranslation({ x: t.x, y: t.y + 0.25, z: t.z }, true); this.halfH = 0.45; this.crouched = false; }
-    }
-    // желаемое движение
-    let ix = (this.held('right') ? 1 : 0) - (this.held('left') ? 1 : 0) + this.pad.mx;
-    let iz = (this.held('forward') ? 1 : 0) - (this.held('back') ? 1 : 0) + this.pad.mz;
-    if (!this.alive || isUiOpen()) { ix = 0; iz = 0; }
-    const tactBlock = this.tact.on && (this.tact.phase !== 'player' || this.tact.ap <= 0);
-    if (tactBlock) { ix = 0; iz = 0; }
-    this.moveIntent = ix !== 0 || iz !== 0;
-    this.strafeT = smoothTo(this.strafeT, ix, 8, h);
-    const len = Math.hypot(ix, iz);
-    if (len > 1) { ix /= len; iz /= len; }
-    const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
-    const wx = -sinY * iz + cosY * ix, wz = -cosY * iz - sinY * ix;
-    const wantSprint = this.held('sprint') && iz > 0.1 && !this.crouched && this.stamina > 4 && !this.heldProp && !this.aim && !this.tact.on;
-    this.sprinting = wantSprint && this.moveIntent;
-    const agi = 1 + (G.character.special.AGI - 5) * 0.025;
-    const over = G.weight() > G.carryCap() ? 0.55 : 1;
-    let spd = (this.crouched ? 1.9 : this.sprinting ? 6.4 : 3.8) * agi * over * (this.aim ? 0.7 : 1);
-    if (this.grounded) {
-      const dx = wx * spd - v.x, dz = wz * spd - v.z, dl = Math.hypot(dx, dz), md = 34 * h;
-      const k = dl > md ? md / dl : 1;
-      v.x += dx * k; v.z += dz * k;
-    } else {
-      v.x += wx * 3.2 * h; v.z += wz * 3.2 * h;
-      const hs = Math.hypot(v.x, v.z); const lim = Math.max(spd, 6.5);
-      if (hs > lim && this.moveIntent) { v.x *= lim / hs; v.z *= lim / hs; }
-    }
-    if (this.jumpBuf > 0 && this.coyote > 0 && !tactBlock) {
-      if (this.tact.on) { this.tact.ap -= 1; this.tact.act = 0.9; }
-      v.y = 4.9; this.jumpBuf = 0; this.coyote = 0; this.grounded = false;
-    }
-    b.setLinvel({ x: v.x, y: v.y, z: v.z }, true);
-    const hs = Math.hypot(v.x, v.z);
-    this.speedNow = hs;
-    if (this.tact.on && this.tact.phase === 'player' && this.grounded) this.tact.ap = Math.max(0, this.tact.ap - hs * h * 0.5);
-    if (this.sprinting) this.stamina = Math.max(0, this.stamina - 15 * h); else this.stamina = Math.min(100, this.stamina + (12 + G.character.special.END) * h * (hs < 0.5 ? 1.4 : 1));
-    if (this.grounded && hs > 1) {
-      this.stepDist += hs * h; this.bobDist += hs * h;
-      if (this.stepDist > (this.sprinting ? 2.2 : 1.7)) {
-        this.stepDist = 0;
-        this.audio.step(hs, this.crouched, this.surface());
-        ctx.noise?.(this.curP, this.sprinting ? 22 : this.crouched ? 3 : 9);
-      }
-    }
-    // публичный прокси для ИИ
-    const p = ctx.player;
-    p.alive = this.alive; p.crouch = this.crouched; p.sprint = this.sprinting; p.speed = hs; p.stealth = G.skill('stealth'); p.flashlight = this.flashOn; p.pos = this.curP;
-  }
-
-  holdStep(h: number) {
-    const p = this.heldProp;
-    if (!p) return;
-    const target = this.camera.position.clone().addScaledVector(this.lookDir(), this.holdDist);
-    const pos = p.body.translation();
-    const d = V(target.x - pos.x, target.y - pos.y, target.z - pos.z);
-    if (d.length() > 3.2 || !ctx.props.has(p.id)) { this.dropHeld(); return; }
-    const sp = Math.min(14, d.length() * 12);
-    d.normalize().multiplyScalar(sp);
-    const pv = this.playerBody.linvel();
-    p.body.setLinvel({ x: d.x + pv.x * 0.3, y: d.y + pv.y * 0.3, z: d.z + pv.z * 0.3 }, true);
-    const av = p.body.angvel(); p.body.setAngvel({ x: av.x * 0.8, y: av.y * 0.8, z: av.z * 0.8 }, true);
-    void h;
-  }
+  // ======================= ДВИЖЕНИЕ (делегировано в Movement) =======================
+  playerStep(h: number) { return this.movement.playerStep(h); }
+  holdStep(h: number) { return this.movement.holdStep(h); }
   lookDir() { return V(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch)); }
   playerEye() { return this.eye; }
 
@@ -589,34 +505,9 @@ export class Engine {
   reload() { this.weapons.reload(); }
   finishReload() { this.weapons.finishReload(); }
 
-  toggleGrab() {
-    if (this.heldProp) { this.dropHeld(); return; }
-    const G = useGame.getState();
-    const o = this.camera.position, d = this.lookDir();
-    const hit = this.physics.cast(o, d, 3.4, this.playerCol);
-    if (!hit || hit.ref?.type !== 'prop') return;
-    const p = hit.ref.obj as Prop;
-    if (p.kind === 'grenade' || p.itemId) return;
-    const cap = 25 + G.character.special.STR * 8;
-    if (p.mass > cap) { G.notify(`Слишком тяжело: ${Math.round(p.mass)} кг (вы поднимете до ${cap} кг). Можно толкать.`, 'bad'); return; }
-    this.heldProp = p; ctx.heldProp = p; p.held = true; p.body.setGravityScale(0, true);
-    this.holdDist = Math.max(1.4, Math.min(2.4, hit.toi + 0.2));
-  }
-  dropHeld() {
-    const p = this.heldProp; if (!p) return;
-    p.held = false; try { p.body.setGravityScale(1, true); } catch { /* removed */ }
-    this.heldProp = null; ctx.heldProp = null;
-  }
-  throwHeld() {
-    const p = this.heldProp; if (!p) return;
-    const G = useGame.getState(); const d = this.lookDir();
-    const cap = 90 + G.character.special.STR * 18;
-    const v = Math.min(18, cap / p.mass);
-    this.dropHeld();
-    const pv = this.playerBody.linvel();
-    p.body.setLinvel({ x: d.x * v + pv.x, y: d.y * v + pv.y + 0.5, z: d.z * v + pv.z }, true);
-    this.vmKick = 1;
-  }
+  toggleGrab() { return this.movement.toggleGrab(); }
+  dropHeld() { return this.movement.dropHeld(); }
+  throwHeld() { return this.movement.throwHeld(); }
 
   // ======================= ВЗАИМОДЕЙСТВИЕ (делегировано в Interaction) =======================
   findTarget() { return this.interaction.findTarget(); }
