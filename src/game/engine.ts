@@ -1095,16 +1095,21 @@ export class Engine {
       this.vmWall += (target - this.vmWall) * Math.min(1, real * 10);
     }
     const sway = this.speedNow * 0.002;
-    let dip = 0, tilt = 0;
+    let dip = 0, tilt = 0, side = 0;
     if (this.reloadT > 0 && this.reloadDur > 0) {
       const p = 1 - this.reloadT / this.reloadDur;
-      if (p < 0.3) { dip = p / 0.3 * 0.28; tilt = p / 0.3 * 0.7; }
-      else if (p < 0.7) { dip = 0.28; tilt = 0.7; }
-      else { dip = (1 - (p - 0.7) / 0.3) * 0.28; tilt = (1 - (p - 0.7) / 0.3) * 0.7; }
+      if (p < 0.22) { const k = p / 0.22; dip = k * 0.32; tilt = k * 0.85; side = -k * 0.14; }
+      else if (p < 0.48) { const k = (p - 0.22) / 0.26; dip = 0.32; tilt = 0.85 - k * 0.28; side = -0.14 + k * 0.3; }
+      else if (p < 0.78) { const k = (p - 0.48) / 0.30; dip = 0.32 * (1 - k * 0.45); tilt = 0.57 + Math.sin(k * Math.PI) * 0.18; side = 0.16 - k * 0.16; }
+      else { const k = (p - 0.78) / 0.22; dip = 0.176 * (1 - k); tilt = 0.57 * (1 - k); side = 0; }
     }
+    // idle sway — микро-покачивание оружия от дыхания даже стоя
+    const idleSway = Math.sin(this.playTime * 0.7) * 0.003 * (1 - this.aimT * 0.7) + Math.sin(this.playTime * 1.3) * 0.0015;
+    const sprintOff = this.sprinting ? 0.06 : 0;
+    const landVmDip = Math.max(0, -landDipV * 0.35);
     const wallBack = this.vmWall * 0.18, wallDown = this.vmWall * 0.12;
-    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.6 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip - wallDown + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06 - wallBack);
-    this.vm.rotation.set(this.vmKick * 0.08 + tilt, -this.vmWall * 0.25, -this.roll * 1.6 - bob.roll * 0.5 - this.vmWall * 0.4);
+    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.55 + Math.sin(this.bob * 1.2) * sway + side + idleSway + sprintOff * 0.3, -0.2 + this.aimT * 0.04 - dip - wallDown + Math.sin(this.bob * 2.4) * sway * 0.55 - (this.swapT > 0 ? 0.2 : 0) + idleSway * 0.6 - landVmDip, -0.42 + this.vmKick * 0.06 - wallBack - sprintOff * 0.08);
+    this.vm.rotation.set(this.vmKick * 0.08 + tilt + landVmDip * 0.6, -this.vmWall * 0.25 + side * 0.5, -this.roll * 1.6 - bob.roll * 0.5 - this.vmWall * 0.4 + idleSway * 1.2);
     // interpolate dynamics
     for (const p of ctx.props.values() as Iterable<Prop>) p.render(a);
     for (const ac of ctx.actors as Set<Actor>) ac.render(a);
