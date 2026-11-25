@@ -141,6 +141,7 @@ interface Game extends Snapshot {
 
 let noteId = 1;
 
+export const freshSnapshot = (): Snapshot => fresh();
 const fresh = (): Snapshot => ({
   character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: defaultSpecial(), tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
   hp: 100, stamina: 100, hunger: 0, thirst: 0, rad: 0, credits: 100, inventory: [], equipped: { weapon: null, armor: null },
