@@ -52,6 +52,7 @@ export class Chunk {
   phys: { body: RAPIER.RigidBody } | null = null;
   props: Prop[] = []; actors: Actor[] = []; doors: Door[] = []; inter: Interactable[] = []; ents: THREE.Object3D[] = []; lamps: Lamp[] = [];
   areas: Area[]; winDark: WindowSpec[] = []; winLit: WindowSpec[] = []; winMeshes: THREE.InstancedMesh[] = [];
+  foliage: THREE.InstancedMesh[] = []; terrainMesh!: THREE.Mesh; lod = 0;
   constructor(public cx: number, public cz: number) {
     this.key = cx + ',' + cz;
     this.spec = chunkSpec(cx, cz);
@@ -120,6 +121,7 @@ export class Chunk {
       imA.instanceMatrix.needsUpdate = true; imB.instanceMatrix.needsUpdate = true;
       imA.frustumCulled = imB.frustumCulled = false;
       this.group.add(imA); this.group.add(imB);
+      this.foliage.push(imA, imB);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -129,7 +131,7 @@ export class Chunk {
     g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, mats.terrain);
     mesh.receiveShadow = true;
-    this.group.add(mesh);
+    this.group.add(mesh); this.terrainMesh = mesh;
   }
 
   buildDecor() {
@@ -229,6 +231,14 @@ export class Chunk {
     };
     mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.13, 0.035 + w.shade * 0.05));
     mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.085, 0.9, 0.42 + w.shade * 0.17));
+  }
+  setLOD(level: number) {
+    if (this.lod === level) return; this.lod = level;
+    const far = level >= 2, mid = level === 1;
+    for (const im of this.foliage) im.visible = !far;
+    for (const im of this.winMeshes) im.visible = !far;
+    // крошечные декоры дальше 2 колец не отбрасывают тени
+    this.group.traverse((o: any) => { if (o.isMesh && o !== this.terrainMesh) { const sh = !far && !mid; if (o.castShadow !== sh) o.castShadow = sh; } });
   }
 
   // ---------- ФИЗИЧЕСКАЯ СТАДИЯ ----------
@@ -499,6 +509,7 @@ export class ChunkManager {
       const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
       if (d > this.R + 1) { c.dispose(); this.chunks.delete(k); }
       else if (d > this.RP + 1 && c.phys) c.disablePhysics();
+      else { const lvl = d <= 2 ? 0 : d <= 4 ? 1 : 2; c.setLOD(lvl); }
     }
     this.updateLandmarks(px, pz);
   }

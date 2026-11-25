@@ -157,7 +157,7 @@ export class Engine {
       this.sun.castShadow = q.shadow > 0;
       if (this.sun.shadow.mapSize.x !== q.shadow && q.shadow > 0) { this.sun.shadow.mapSize.set(q.shadow, q.shadow); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null as any; }
     }
-    this.mgr.R = q.R; this.mgr.RP = 2;
+    this.mgr.R = q.R; this.mgr.RP = Math.min(2, q.R - 1);
     if (this.scene.fog) { (this.scene.fog as THREE.Fog).near = q.R * 12; (this.scene.fog as THREE.Fog).far = q.R * 64 * 0.92; }
     this.audio.setVolumes({ master: s.master, music: s.music, sfx: s.sfx, ambient: s.ambient });
     this.resize();

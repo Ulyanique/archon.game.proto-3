@@ -24,7 +24,7 @@ export class Combat {
   constructor(private e: Engine) {
     this.light = new THREE.PointLight(0xffa050, 0, 40, 2);
     ctx.scene.add(this.light);
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 72; i++) {
       const m = new THREE.Mesh(geo.box, new THREE.MeshBasicMaterial({ color: 0xffd080 }));
       m.visible = false; m.frustumCulled = false; ctx.scene.add(m); this.free.push(m);
     }
