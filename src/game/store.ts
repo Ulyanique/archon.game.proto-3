@@ -17,12 +17,13 @@ export type Panel = null | 'inventory' | 'character' | 'skills' | 'perks' | 'que
 export const DEFAULT_BINDINGS: Record<string, string> = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', crouch: 'ControlLeft', jump: 'Space',
   interact: 'KeyE', reload: 'KeyR', grab: 'KeyG', inventory: 'KeyI', character: 'KeyC', map: 'KeyM', journal: 'KeyJ',
-  menu: 'Tab', tactical: 'KeyT', endTurn: 'Enter', flashlight: 'KeyF',
+  menu: 'Tab', tactical: 'KeyT', endTurn: 'Enter', flashlight: 'KeyF', focus: 'KeyQ', overwatch: 'KeyV',
 };
 export const BIND_LABELS: Record<string, string> = {
   forward: 'Вперёд', back: 'Назад', left: 'Влево', right: 'Вправо', sprint: 'Бег', crouch: 'Приседание', jump: 'Прыжок',
   interact: 'Взаимодействие', reload: 'Перезарядка', grab: 'Схватить объект', inventory: 'Инвентарь', character: 'Персонаж',
   map: 'Карта', journal: 'Журнал', menu: 'Быстрое меню', tactical: 'Тактический режим', endTurn: 'Закончить ход', flashlight: 'Фонарь',
+  focus: 'Прицелиться (тактика)', overwatch: 'Овервотч (тактика)',
 };
 
 export interface Settings {
@@ -394,11 +395,16 @@ export interface Hud {
   stamina: number; awareness: number; hurtDir: number | null;
   /** Рентгены в секунду в текущей точке (0 — чисто); для дозиметра HUD. */
   radRate: number;
+  /** Тактика: «внимание на мишень» активно для следующего выстрела. */
+  focus: boolean;
+  /** Тактика: овервотч активен во время хода противников. */
+  overwatch: boolean;
+  covers: { x: number; z: number }[];
 }
 export const useHud = create<Hud>(() => ({
   mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
   maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, hitKind: 'hit', critical: false, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
-  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null, radRate: 0,
+  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null, radRate: 0, focus: false, overwatch: false, covers: [],
 }));
 
 export const isUiOpen = () => {

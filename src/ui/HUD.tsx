@@ -50,11 +50,12 @@ function Minimap() {
       g.fillStyle = a.kind === 'settlement' ? '#5fd9a0' : '#9a8a60'; g.fillRect(x - 4, y - 4, 8, 8);
     }
     for (const m of hud.markers) { const [x, y] = toS(m.x, m.z); g.fillStyle = '#e3a23c'; g.save(); g.translate(x, y); g.rotate(0.785); g.fillRect(-4, -4, 8, 8); g.restore(); }
+    for (const c of (hud.covers ?? [])) { const [x, y] = toS(c.x, c.z); g.strokeStyle = '#6ab0ff'; g.lineWidth = 2; g.strokeRect(x - 5, y - 5, 10, 10); }
     for (const e of hud.enemies) { const [x, y] = toS(e.x, e.z); g.fillStyle = '#d8452f'; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }
     g.restore();
     g.fillStyle = '#e8dcc4'; g.beginPath(); g.moveTo(R, R - 7); g.lineTo(R + 5, R + 5); g.lineTo(R - 5, R + 5); g.closePath(); g.fill();
     g.strokeStyle = '#2a3630'; g.lineWidth = 2; g.beginPath(); g.arc(R, R, R - 1, 0, 7); g.stroke();
-  }, [hud.px, hud.pz, hud.yaw, hud.markers, hud.enemies, discovered]);
+  }, [hud.px, hud.pz, hud.yaw, hud.markers, hud.enemies, (hud as any).covers, discovered]);
   return <canvas ref={ref} width={150} height={150} className="rounded-full" />;
 }
 
@@ -201,7 +202,9 @@ export function HUD() {
       {hud.threat >= 2 && !hud.tactical && !uiOpen && <div className="pulse2 absolute left-1/2 top-[18%] -translate-x-1/2 text-[11px] uppercase tracking-[0.3em] text-[#d8452f]">⚠ угроза · T — тактический режим</div>}
       {hud.tactical && <div className="absolute left-1/2 top-[14%] -translate-x-1/2 text-center">
         <div className="text-xs uppercase tracking-[0.4em] text-[#6ab0ff]">Тактический режим · {hud.phase === 'player' ? 'ваш ход' : 'ход противников'}</div>
-        <div className="text-[10px] text-[#7d8a82]">время идёт только пока вы двигаетесь и действуете · Enter — закончить ход</div>
+        <div className="text-[10px] text-[#7d8a82]">время идёт пока вы двигаетесь · Enter — закончить ход{hud.phase === 'player' ? ' · Q прицел (1 ОД) · V овервотч (3 ОД)' : ''}</div>
+        {hud.focus && <div className="mt-1 text-[10px] tracking-[0.2em] text-[#f0b858]">◎ Прицеливание — следующий выстрел точнее и сильнее</div>}
+        {hud.overwatch && <div className="mt-1 text-[10px] tracking-[0.2em] text-[#ff6b6b]">◉ Овервотч — авто-огонь в ход врага</div>}
       </div>}
       {hud.tactical && hud.targets.map((t, i) => (
         <div key={i} className="absolute -translate-x-1/2 -translate-y-full text-center text-[10px]" style={{ left: `${t.x}%`, top: `${t.y}%` }}>
@@ -235,7 +238,7 @@ export function HUD() {
 
       {/* низ-центр: хотбар + ОД */}
       <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
-        {hud.tactical && <div className="flex gap-1">{Array.from({ length: hud.maxAp }).map((_, i) => <div key={i} className={cn('h-2.5 w-4 border', i < Math.ceil(hud.ap) ? 'border-[#6ab0ff] bg-[#6ab0ff]/70' : 'border-[#2a3630]')} />)}<span className="ml-2 text-[11px] text-[#6ab0ff]">ОД {hud.ap.toFixed(1)}</span></div>}
+        {hud.tactical && <div className="flex items-center gap-1">{Array.from({ length: hud.maxAp }).map((_, i) => <div key={i} className={cn('h-2.5 w-4 border', i < Math.ceil(hud.ap) ? 'border-[#6ab0ff] bg-[#6ab0ff]/70' : 'border-[#2a3630]')} />)}<span className="ml-2 text-[11px] text-[#6ab0ff]">ОД {hud.ap.toFixed(1)}</span>{hud.focus && <span className="ml-2 text-[10px] text-[#f0b858]">Q·прицел</span>}{hud.overwatch && <span className="ml-2 text-[10px] text-[#ff6b6b]">V·овер</span>}</div>}
         <div className="flex gap-1">
           {g.hotbar.map((id, i) => {
             const d = id ? ITEMS[id] : null; const have = id ? g.count(id) : 0;
