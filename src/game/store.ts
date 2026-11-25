@@ -3,7 +3,6 @@ import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKe
 import { repairCost } from './durability';
 import { skillCostFor, skillCap } from './skills';
 import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost } from './economy';
-import { hashInt, mulberry32, pick } from './noise';
 import { bus } from './bus';
 
 export interface Character {
@@ -139,11 +138,6 @@ interface Game extends Snapshot {
 }
 
 let noteId = 1;
-const PROC_TITLES: Record<ProcTemplate, string[]> = {
-  clear: ['Зачистка: «Гости»', 'Тишина в руинах', 'Чужой периметр'],
-  fetch: ['Доставка: ящик с «Тем»', 'Потерянный контейнер', 'Найти и принести'],
-  hack: ['Взломать терминал', 'Сигнал в шуме', 'Доступ запрещён'],
-};
 
 const fresh = (): Snapshot => ({
   character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: defaultSpecial(), tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
@@ -466,23 +460,16 @@ export const useGame = create<Game>((set, get) => ({
   },
   genProcQuest: (origin, template) => {
     const g = get();
-    // лимит: не более 3 активных процедурок одновременно
     const activeProc = Object.keys(g.quests).filter((id) => id.startsWith('proc_') && g.quests[id].status === 'active').length;
     if (activeProc >= 3) { g.notify('Сначала заверши текущие поручения — у доски и так тесно', 'bad'); return null; }
-    const rng = mulberry32(hashInt(Math.round(origin.x), Math.round(origin.z), template === 'hack' ? 92 : template === 'fetch' ? 77 : 61));
-    const tname = pick(rng, PROC_TITLES[template]);
-    const angle = rng() * Math.PI * 2, dist = 40 + hashInt(Math.round(origin.x), Math.round(origin.z), 17) % 90;
-    const tx = Math.round(origin.x + Math.cos(angle) * dist), tz = Math.round(origin.z + Math.sin(angle) * dist);
-    const worldDist = Math.hypot(origin.x, origin.z);
-    const diff = Math.min(65, 20 + Math.floor(worldDist / 6) + (template === 'hack' ? 8 : 0));
-    const desc = template === 'clear' ? `Зачистить точку (${tx}, ${tz}) от мародёров.` : template === 'fetch' ? `Принести ящик из точки (${tx}, ${tz}).` : `Взломать терминал в точке (${tx}, ${tz}), сложность ${diff}.`;
-    const reward: { id: string; qty: number }[] = template === 'hack' ? [{ id: 'circuit', qty: 2 }, { id: 'credits', qty: 60 }] : template === 'fetch' ? [{ id: 'scrap_metal', qty: 6 }] : [{ id: 'ammo_545', qty: 18 }];
-    const id = `proc_${hashInt(Math.round(origin.x), Math.round(origin.z), 92) % 10000}_${template}`;
-    if (g.quests[id]) { g.notify('Это поручение уже в журнале', 'info'); return id; }
-    const def: ProcDef = { id, template, title: tname, desc, target: { x: tx, z: tz, label: tname.split(':')[0] ?? tname, kind: 'side' }, reward, diff };
-    set((s) => ({ procQuests: { ...s.procQuests, [id]: def } }));
-    get().startQuest(id, `${tname} — ${desc} Награда: ${reward.map((r) => r.id).join(', ')}`);
-    return id;
+    const { generateProcQuest } = require('./procQuests') as typeof import('./procQuests');
+    const { mulberry32: mkRng, hashInt: hI } = require('./noise') as typeof import('./noise');
+    const rng = mkRng(hI(Math.round(origin.x), Math.round(origin.z), template === 'hack' ? 92 : template === 'fetch' ? 77 : 61));
+    const def = generateProcQuest(rng, template, origin, Math.hypot(origin.x, origin.z));
+    if (g.quests[def.id]) { g.notify('Это поручение уже в журнале', 'info'); return def.id; }
+    set((s) => ({ procQuests: { ...s.procQuests, [def.id]: def as any } }));
+    get().startQuest(def.id, `${def.title} — ${def.desc} Награда: ${def.reward.map((r) => r.id).join(', ')}`);
+    return def.id;
   },
   tickProcQuests: (px, pz) => {
     const g = get();
