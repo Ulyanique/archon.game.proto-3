@@ -1109,6 +1109,10 @@ export class Engine {
     for (const ac of ctx.actors as Set<Actor>) ac.render(a);
     this.combat.updateVisual(); this.combat.update(real);
     this.fx.update(real);
+    // аномалии пульс
+    for (const ch of this.mgr.chunks.values() as any) {
+      for (const e of (ch as any).ents ?? []) if (e.userData?.pod) { const p = e.userData.pod; const ph = p.ph + this.clock * 1.25; p.glow.material.opacity = 0.18 + Math.sin(ph) * 0.09; p.glow.scale.setScalar(p.s * (2.9 + Math.sin(ph * 1.3) * 0.35)); p.shell.scale.setScalar(p.s * 0.92 + Math.sin(ph * 0.8) * 0.08); (p.light as any).intensity = (p.light.userData.base as number) * (0.7 + Math.sin(ph) * 0.3); }
+    }
     // свет и небо
     this.skyT -= real;
     if (this.skyT <= 0) { this.skyT = 0.4; this.applySky(G); }

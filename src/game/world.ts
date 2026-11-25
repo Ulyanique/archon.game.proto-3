@@ -95,24 +95,35 @@ export class Chunk {
     }
     this.terrainVerts = pos; this.terrainIdx = idx;
     {
-      const g2 = new THREE.PlaneGeometry(0.7, 0.9);
-      const m2 = new THREE.MeshStandardMaterial({ color: 0x5e6a3a, side: THREE.DoubleSide, transparent: true, alphaTest: 0.5, roughness: 1, metalness: 0 });
+      // трава — крест 2 Plane, 100/чанка, в поселении плотность 0.35 вместо скипа
+      const g2 = new THREE.PlaneGeometry(0.36, 0.58);
+      const m2 = new THREE.MeshStandardMaterial({ color: 0x6e6c5e, side: THREE.DoubleSide, transparent: true, alphaTest: 0.45, roughness: 1, metalness: 0 });
       (m2 as any).onBeforeCompile = (sh: any) => {
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aS;');
-        sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz += aS * 0.04 * sin(1.7 * position.y + 0.8 * instanceMatrix[3][0]);');
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aW;');
+        sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz += aW * sin(1.7 * position.y + 0.8 * instanceMatrix[3][0]);');
       };
-      const N = 40; const im = new THREE.InstancedMesh(g2, m2, N);
+      const N = 100; const imA = new THREE.InstancedMesh(g2, m2, N); const imB = new THREE.InstancedMesh(g2, m2, N);
       const m4 = new THREE.Matrix4(), rng = mulberry32(hash2(this.cx, this.cz, 7) * 1e9);
+      const winds = new Float32Array(N);
       let n = 0;
       for (let i = 0; i < N; i++) {
         const x = this.cx * CHUNK + rng() * CHUNK, z = this.cz * CHUNK + rng() * CHUNK;
         const y = heightAt(x, z);
-        let skip = false; for (const a of this.areas) if (Math.hypot(x - a.x, z - a.z) < a.flat * 0.9) { skip = true; break; }
-        if (skip) continue;
-        const ry = rng() * Math.PI * 2; m4.makeRotationY(ry); m4.setPosition(x - this.cx * CHUNK, y + 0.5, z - this.cz * CHUNK);
-        im.setMatrixAt(n++, m4);
+        let inTown = false; for (const a of this.areas) if (Math.hypot(x - a.x, z - a.z) < a.flat * 0.85) { inTown = true; break; }
+        if (inTown && rng() > 0.35) continue;
+        const ry = rng() * Math.PI * 2; const s = 0.55 + rng() * 0.45;
+        m4.makeRotationY(ry); m4.scale(new THREE.Vector3(s, 0.65 + rng() * 0.5, 1)); m4.setPosition(x - this.cx * CHUNK, y + 0.28, z - this.cz * CHUNK);
+        imA.setMatrixAt(n, m4);
+        const mB = new THREE.Matrix4().makeRotationY(ry + Math.PI / 2); mB.scale(new THREE.Vector3(s, 0.65 + rng() * 0.5, 1)); mB.setPosition(x - this.cx * CHUNK, y + 0.28, z - this.cz * CHUNK);
+        imB.setMatrixAt(n, mB);
+        winds[n] = 0.018 + rng() * 0.032; n++;
       }
-      im.count = n; im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; this.group.add(im);
+      imA.count = n; imB.count = n;
+      imA.geometry.setAttribute('aW', new THREE.InstancedBufferAttribute(winds, 1));
+      imB.geometry = imA.geometry; // share attr
+      imA.instanceMatrix.needsUpdate = true; imB.instanceMatrix.needsUpdate = true;
+      imA.frustumCulled = imB.frustumCulled = false;
+      this.group.add(imA); this.group.add(imB);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -143,7 +154,22 @@ export class Chunk {
       im.castShadow = shadow; im.receiveShadow = true; im.frustumCulled = true;
       this.group.add(im);
     };
-    mk('rock', geo.ico, mats.concreteDark); mk('pylon', geo.box, mats.metal); mk('slab', geo.box, mats.concrete); mk('pipe', geo.box, mats.rust); mk('pod', geo.sph, mats.bio, false);
+    mk('rock', geo.ico, mats.concreteDark); mk('pylon', geo.box, mats.metal); mk('slab', geo.box, mats.concrete); mk('pipe', geo.box, mats.rust);
+    // pod — аномалия: сфера + glow + пульс + свет (3-7 на чанк максимум, per-mesh выгоднее)
+    if (by['pod']?.length) {
+      for (const d of by['pod']) {
+        const g = new THREE.Group(); g.position.set(d.x - this.cx * CHUNK, d.y, d.z - this.cz * CHUNK);
+        const s = d.sx;
+        const core = new THREE.Mesh(geo.sph, mats.bio); core.scale.set(s * 0.55, s * 0.78, s * 0.55); core.position.y = s * 0.35; g.add(core);
+        const glow = new THREE.Mesh(geo.glowPlane, new THREE.MeshBasicMaterial({ color: 0x3dffa8, transparent: true, opacity: 0.28, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+        glow.scale.setScalar(s * 3.2); glow.rotation.x = -Math.PI / 2; glow.position.y = 0.08; g.add(glow);
+        const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), new THREE.MeshBasicMaterial({ color: 0x22ff88, transparent: true, opacity: 0.08, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+        shell.scale.set(s * 0.9, s * 1.05, s * 0.9); shell.position.y = s * 0.35; g.add(shell);
+        const light = new THREE.PointLight(0x22ff88, 4, 12, 2); light.position.set(0, s * 0.4, 0); light.userData = { base: 4, ph: d.x * 0.7 + d.z * 0.5 }; g.add(light);
+        g.userData.pod = { glow, shell, light, s }; this.group.add(g); this.ents.push(g);
+        // физика уже есть как decoration без солида — оставляем проходным
+      }
+    }
   }
 
   areaOf(b: BuildingSpec): Area | undefined { return this.areas.find((a) => a.buildings.includes(b)); }
