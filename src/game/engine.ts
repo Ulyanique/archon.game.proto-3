@@ -47,7 +47,7 @@ export class Engine {
   // ввод
   keys = new Set<string>(); fireHeld = false; fireClick = false; padPrev: boolean[] = []; locked = false; interactT = 0; target: any = null; propHint: Prop | null = null;
   // оружие
-  fireT = 0; reloadT = 0; reloadWpn = ''; swapT = 0; vm = new THREE.Group(); vmId = ''; vmKick = 0; meleeT = 0;
+  fireT = 0; reloadT = 0; reloadDur = 0; reloadWpn = ''; swapT = 0; vm = new THREE.Group(); vmId = ''; vmKick = 0; meleeT = 0; vmWall = 0;
   heldProp: Prop | null = null; holdDist = 2;
   // тактика
   tact = { on: false, ap: 0, maxAp: 0, phase: 'player' as 'player' | 'enemy', enemyT: 0, act: 0, focus: false, overwatch: false };
@@ -748,7 +748,8 @@ export class Engine {
     if (G.count(w.ammo) < 1) { G.notify('Нет патронов', 'bad'); return; }
     if (!this.tactCost(2)) return;
     this.reloadWpn = id;
-    this.reloadT = w.reload * (G.hasPerk('fast_reflex') ? 0.7 : 1) * (1.2 - G.character.special.AGI * 0.02);
+    this.reloadDur = w.reload * (G.hasPerk('fast_reflex') ? 0.7 : 1) * (1.2 - G.character.special.AGI * 0.02);
+    this.reloadT = this.reloadDur;
     this.audio.reload();
   }
   finishReload() {
@@ -1085,11 +1086,24 @@ export class Engine {
     cam.rotation.y = aimYaw; cam.rotation.x = aimPitch; cam.rotation.z = bob.roll + this.roll + this.shakeV.x * this.hurtT;
     this.eye.copy(cam.position);
     this.fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    // viewmodel
+    // viewmodel — фазовая перезарядка + увод к стене (проверяем каждые 4 кадра)
+    if ((this.clock * 15 | 0) % 4 === 0) {
+      const dir = this.lookDir();
+      const hit = ctx.physics.cast(this.eye, dir, 0.7, this.playerCol);
+      const target = hit && hit.toi < 0.6 ? 1 - hit.toi / 0.6 : 0;
+      this.vmWall += (target - this.vmWall) * Math.min(1, real * 10);
+    }
     const sway = this.speedNow * 0.002;
-    const dip = this.reloadT > 0 ? 0.25 : 0;
-    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.6 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06);
-    this.vm.rotation.set(this.vmKick * 0.08 + (this.reloadT > 0 ? 0.6 : 0), 0, -this.roll * 1.6 - bob.roll * 0.5);
+    let dip = 0, tilt = 0;
+    if (this.reloadT > 0 && this.reloadDur > 0) {
+      const p = 1 - this.reloadT / this.reloadDur;
+      if (p < 0.3) { dip = p / 0.3 * 0.28; tilt = p / 0.3 * 0.7; }
+      else if (p < 0.7) { dip = 0.28; tilt = 0.7; }
+      else { dip = (1 - (p - 0.7) / 0.3) * 0.28; tilt = (1 - (p - 0.7) / 0.3) * 0.7; }
+    }
+    const wallBack = this.vmWall * 0.18, wallDown = this.vmWall * 0.12;
+    this.vm.position.set(0.2 - this.aimT * 0.2 + bob.x * 0.6 + Math.sin(this.bob * 1.2) * sway, -0.2 + this.aimT * 0.04 - dip - wallDown + Math.sin(this.bob * 2.4) * sway * 0.6 - (this.swapT > 0 ? 0.2 : 0), -0.42 + this.vmKick * 0.06 - wallBack);
+    this.vm.rotation.set(this.vmKick * 0.08 + tilt, -this.vmWall * 0.25, -this.roll * 1.6 - bob.roll * 0.5 - this.vmWall * 0.4);
     // interpolate dynamics
     for (const p of ctx.props.values() as Iterable<Prop>) p.render(a);
     for (const ac of ctx.actors as Set<Actor>) ac.render(a);
