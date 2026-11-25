@@ -6,6 +6,7 @@ import { mats, geo, box, buildLandmark, glowMaterial } from './gfx';
 import { windowPlacements, type WindowSpec } from './facade';
 import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame, makeTrashPile } from './prefabs';
+import { annexesFor, acUnit, drainPipe, canopy, balcony } from './building-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -42,7 +43,8 @@ function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
     push(cur, L / 2, 0, b.h);
   }
   if (b.kind !== 'ruin') out.push({ x: b.x, y: y + b.h + 0.15, z: b.z, sx: b.w + 0.3, sy: 0.3, sz: b.d + 0.3, mat: mats.concreteDark });
-  // поворот не меняет физику пока — только визуал будет повёрнут; физика остаётся AABB упрощённой
+  // пристройки — ломают прямоугольность, дают Г-форму
+  for (const a of annexesFor(b)) out.push({ x: a.x, y: y + a.h / 2, z: a.z, sx: a.w, sy: a.h, sz: a.d, mat: mats.concreteDark });
   void rot;
   return out;
 }
@@ -208,7 +210,7 @@ export class Chunk {
         this.group.add(glow);
         this.lamps.push({ area: area?.id ?? '', pos: new THREE.Vector3(b.x, y + b.h - 0.6, b.z), bulb: lamp, kind: 'ceil', chunk: this.key, glow });
       }
-      // дверная коробка для каждого проёма
+      // дверная коробка + козырёк + детали фасада
       for (const g of b.gaps) {
         let gx = b.x, gz = b.z; if (g.side === 'px') { gx = b.x + b.w / 2; gz = b.z + g.off; } else if (g.side === 'nx') { gx = b.x - b.w / 2; gz = b.z + g.off; }
         else if (g.side === 'pz') { gz = b.z + b.d / 2; gx = b.x + g.off; } else { gz = b.z - b.d / 2; gx = b.x + g.off; }
@@ -216,6 +218,22 @@ export class Chunk {
         frame.position.set(gx - this.cx * CHUNK, y, gz - this.cz * CHUNK);
         const ry = g.side === 'px' ? Math.PI / 2 : g.side === 'nx' ? -Math.PI / 2 : g.side === 'pz' ? 0 : Math.PI;
         frame.rotation.y = ry; this.group.add(frame);
+        // козырёк только над главным входом
+        if (g.w >= 2.4 && b.kind !== 'ruin') {
+          const can = canopy(g.w); can.position.set(gx - this.cx * CHUNK, y + g.h + 0.22, gz - this.cz * CHUNK);
+          can.rotation.y = ry; this.group.add(can);
+        }
+      }
+      // кондиционеры, трубы, балкон — редкие, но оживляют фасад
+      const hb = (b as any).h as number;
+      if (hash2(b.x * 3, b.z * 7, 11) > 0.75 && b.kind === 'house') {
+        const ac = acUnit(); ac.position.set(b.x + b.w / 2 + 0.2 - this.cx * CHUNK, y + hb * 0.65, b.z - this.cz * CHUNK); ac.rotation.y = Math.PI / 2; this.group.add(ac);
+      }
+      if (hash2(b.x * 5, b.z * 9, 13) > 0.65) {
+        const dp = drainPipe(hb); dp.position.set(b.x - b.w / 2 + 0.22 - this.cx * CHUNK, y + hb / 2, b.z + b.d / 2 + 0.18 - this.cz * CHUNK); this.group.add(dp);
+      }
+      if (b.kind === 'house' && hash2(b.x, b.z, 17) > 0.82) {
+        const bal = balcony(2.2, 0.9); bal.position.set(b.x - this.cx * CHUNK, y + hb * 0.45, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal);
       }
     }
     for (const l of this.spec.lamps) {
