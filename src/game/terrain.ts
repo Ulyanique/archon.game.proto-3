@@ -75,8 +75,8 @@ function buildStart() {
   const s = mkArea({ id: 'tihiy_shlyuz', name: 'Тихий Шлюз', kind: 'settlement', x: 0, z: -90, radius: 72, flat: 55, fade: 105, start: true, powered: false });
   // Здания теперь с разными footprint: часть Г-образные через два бокса, часть с пристройками
   // Главный принцип: не сетка, а двор + улица. Разворот к центру площади (0,-85)
-  const B = (id: string, kind: BuildingSpec['kind'], name: string, x: number, z: number, w: number, d: number, h: number, side: Side, rot = 0) =>
-    s.buildings.push({ id, kind, name, x, z, w, d, h, gaps: [{ side, off: 0, w: 2.4, h: 2.7, kind: 'open' }], ...(rot ? { rot } : {}) } as any);
+  const B = (id: string, kind: BuildingSpec['kind'], name: string, x: number, z: number, w: number, d: number, h: number, side: Side, rot = 0, gapKind: GapSpec['kind'] = 'open') =>
+    s.buildings.push({ id, kind, name, x, z, w, d, h, gaps: [{ side, off: 0, w: 2.4, h: 2.7, kind: gapKind }], ...(rot ? { rot } : {}) } as any);
   B('start_hall', 'hall', 'Зал Совета', -21, -99, 13, 10, 4.6, 'px', 0.12);
   B('start_shop', 'shop', 'Лавка Зиновия', 22, -102, 11, 8.5, 3.8, 'nx', -0.18);
   B('start_work', 'workshop', 'Мастерская', 1, -62, 13, 9.5, 4.4, 'nz', 0.08);
@@ -85,6 +85,9 @@ function buildStart() {
   // Дополнительные пристройки, сараи, навесы — ломают «коробки в ряд»
   B('shed_1', 'storage', 'Сарай', -12, -108, 5, 4, 2.6, 'pz', 0.3);
   B('shed_2', 'storage', 'Склад', 12, -58, 6, 4.5, 2.8, 'pz', -0.25);
+  // двери с петлями — вход в интерьер (не просто проём)
+  const hall = s.buildings.find(b => b.id === 'start_hall')!; hall.gaps[0].kind = 'door'; (hall.gaps[0] as any).id = 'door_hall';
+  const work = s.buildings.find(b => b.id === 'start_work')!; work.gaps[0].kind = 'door'; (work.gaps[0] as any).id = 'door_work';
   // Заборы/стены как декор вокруг
   s.extras.push({ id: 'fence_1', kind: 'fence', x: -8, z: -75, ry: 0.2, sx: 18, sz: 1 } as any);
   s.extras.push({ id: 'fence_2', kind: 'fence', x: 8, z: -88, ry: 1.4, sx: 14, sz: 1 } as any);
