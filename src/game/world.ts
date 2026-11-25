@@ -5,12 +5,13 @@ import { CHUNK, SEG, chunkSpec, chunkHeightGrid, heightAt, areasNear, landmarkAt
 import { mats, geo, box, buildLandmark, glowMaterial } from './gfx';
 import { windowPlacements, type WindowSpec } from './facade';
 import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
+import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame, makeTrashPile } from './prefabs';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
 import { noise2, fbm, smoothstep, hash2, mulberry32 } from './noise';
 
-export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Mesh; kind: 'post' | 'ceil'; chunk: string; glow?: THREE.Mesh }
+export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Object3D; kind: 'post' | 'ceil'; chunk: string; glow?: THREE.Mesh }
 interface SBox { x: number; y: number; z: number; sx: number; sy: number; sz: number; mat: THREE.Material }
 
 const winDarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.45 });
@@ -23,7 +24,8 @@ const WALL_MAT: Record<string, THREE.Material> = {
 function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
   const t = 0.4, out: SBox[] = [];
   const wm = WALL_MAT[b.kind] ?? mats.concrete;
-  // модульность: цоколь + карниз разбивают силуэт коробки (дешево, 2 бокса)
+  const rot = (b as any).rot as number | undefined;
+  // модульность: цоколь + карниз
   if (b.kind !== 'ruin') { out.push({ x: b.x, y: y + 0.22, z: b.z, sx: b.w + 0.5, sy: 0.44, sz: b.d + 0.5, mat: mats.concreteDark }); out.push({ x: b.x, y: y + b.h + 0.08, z: b.z, sx: b.w + 0.55, sy: 0.16, sz: b.d + 0.55, mat: mats.concreteDark }); }
   for (const side of ['px', 'nx', 'pz', 'nz'] as Side[]) {
     const alongX = side === 'pz' || side === 'nz';
@@ -40,6 +42,8 @@ function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
     push(cur, L / 2, 0, b.h);
   }
   if (b.kind !== 'ruin') out.push({ x: b.x, y: y + b.h + 0.15, z: b.z, sx: b.w + 0.3, sy: 0.3, sz: b.d + 0.3, mat: mats.concreteDark });
+  // поворот не меняет физику пока — только визуал будет повёрнут; физика остаётся AABB упрощённой
+  void rot;
   return out;
 }
 
@@ -153,6 +157,15 @@ export class Chunk {
       this.group.add(im);
     };
     mk('rock', geo.ico, mats.concreteDark); mk('pylon', geo.box, mats.metal); mk('slab', geo.box, mats.concrete); mk('pipe', geo.box, mats.rust);
+    // деревья/кусты — отдельные группы (не инстансы, чтобы была крона)
+    if (by['tree']?.length || by['bush']?.length) {
+      for (const d of [...(by['tree'] ?? []), ...(by['bush'] ?? [])]) {
+        const kind = d.t === 'tree' ? (hash2(d.x, d.z, 9) < 0.5 ? 'pine' : 'birch') : 'bush';
+        const tree = makeTree(kind as any, d.sx);
+        tree.position.set(d.x - this.cx * CHUNK, d.y, d.z - this.cz * CHUNK);
+        tree.rotation.y = d.ry; this.group.add(tree); this.ents.push(tree);
+      }
+    }
     // pod — аномалия: ядро + мягкое свечение без PointLight (не жрёт FPS)
     if (by['pod']?.length) {
       for (const d of by['pod']) {
@@ -183,30 +196,39 @@ export class Chunk {
       // окна: фасад без проёмов читается как картон — расчёт чистый, крепление инстансами
       const bArea = this.areaOf(b);
       for (const w of windowPlacements(b, y, bArea?.powered ?? true)) (w.lit ? this.winLit : this.winDark).push(w);
-      // потолочная лампа
+      // потолочная лампа — теперь из примитивов
       if (b.kind !== 'ruin') {
         const area = bArea;
-        const bulb = box(mats.lampOff, 1.2, 0.08, 0.5, b.x - this.cx * CHUNK, y + b.h - 0.12, b.z - this.cz * CHUNK);
-        bulb.castShadow = false; this.group.add(bulb);
+        const lamp = makeCeilingLamp();
+        lamp.position.set(b.x - this.cx * CHUNK, y + b.h - 0.14, b.z - this.cz * CHUNK);
+        this.group.add(lamp);
         const glow = new THREE.Mesh(geo.glowPlane, glowMaterial('emerg'));
         glow.rotation.x = -Math.PI / 2; glow.scale.setScalar(3.1);
         glow.position.set(b.x - this.cx * CHUNK, y + 0.09, b.z - this.cz * CHUNK);
         this.group.add(glow);
-        this.lamps.push({ area: area?.id ?? '', pos: new THREE.Vector3(b.x, y + b.h - 0.6, b.z), bulb, kind: 'ceil', chunk: this.key, glow });
+        this.lamps.push({ area: area?.id ?? '', pos: new THREE.Vector3(b.x, y + b.h - 0.6, b.z), bulb: lamp, kind: 'ceil', chunk: this.key, glow });
+      }
+      // дверная коробка для каждого проёма
+      for (const g of b.gaps) {
+        let gx = b.x, gz = b.z; if (g.side === 'px') { gx = b.x + b.w / 2; gz = b.z + g.off; } else if (g.side === 'nx') { gx = b.x - b.w / 2; gz = b.z + g.off; }
+        else if (g.side === 'pz') { gz = b.z + b.d / 2; gx = b.x + g.off; } else { gz = b.z - b.d / 2; gx = b.x + g.off; }
+        const frame = makeDoorFrame(g.w + 0.2, g.h + 0.08);
+        frame.position.set(gx - this.cx * CHUNK, y, gz - this.cz * CHUNK);
+        const ry = g.side === 'px' ? Math.PI / 2 : g.side === 'nx' ? -Math.PI / 2 : g.side === 'pz' ? 0 : Math.PI;
+        frame.rotation.y = ry; this.group.add(frame);
       }
     }
     for (const l of this.spec.lamps) {
       const y = heightAt(l.x, l.z);
-      const g = new THREE.Group(); g.position.set(l.x - this.cx * CHUNK, y, l.z - this.cz * CHUNK);
-      g.add(box(mats.metal, 0.12, 4.6, 0.12, 0, 2.3, 0)); g.add(box(mats.metal, 0.9, 0.1, 0.1, 0.4, 4.55, 0));
-      const bulb = box(mats.lampOff, 0.4, 0.12, 0.4, 0.8, 4.45, 0); bulb.castShadow = false; g.add(bulb);
+      const g = makeStreetLamp();
+      g.position.set(l.x - this.cx * CHUNK, y, l.z - this.cz * CHUNK);
       this.group.add(g);
       const a = this.areas.find((ar) => ar.lamps.includes(l));
       const glow = new THREE.Mesh(geo.glowPlane, glowMaterial('emerg'));
       glow.rotation.x = -Math.PI / 2; glow.scale.setScalar(6.4);
       glow.position.set(l.x + 0.8 - this.cx * CHUNK, y + 0.07, l.z - this.cz * CHUNK);
       this.group.add(glow);
-      this.lamps.push({ area: a?.id ?? '', pos: new THREE.Vector3(l.x + 0.8, y + 4.2, l.z), bulb, kind: 'post', chunk: this.key, glow });
+      this.lamps.push({ area: a?.id ?? '', pos: new THREE.Vector3(l.x + 0.8, y + 4.2, l.z), bulb: g, kind: 'post', chunk: this.key, glow });
     }
     ctx.lamps.push(...this.lamps);
     this.finalizeWindows();
@@ -324,12 +346,11 @@ export class Chunk {
       if (a.st.machine && ctx.machinesDisabled) a.disabled = true;
       this.addActor(a);
     }
-    // терминалы
+    // терминалы — теперь из примитивов
     for (const t of sp.terminals) {
       const y = heightAt(t.x, t.z);
-      const g = new THREE.Group(); g.position.set(t.x, y, t.z); g.rotation.y = t.ry;
-      g.add(box(mats.black, 0.7, 1.05, 0.5, 0, 0.52, 0));
-      const scr = box(mats.screen, 0.56, 0.34, 0.04, 0, 1.2, 0.2); scr.rotation.x = -0.35; scr.castShadow = false; g.add(scr);
+      const g = makeTerminal();
+      g.position.set(t.x, y, t.z); g.rotation.y = t.ry;
       this.addEnt(g);
       this.staticBox(body, t.x, y + 0.55, t.z, 0.35, 0.55, 0.25, t.ry);
       this.addInter({ id: t.id, kind: 'terminal', pos: () => new THREE.Vector3(t.x, y + 1.1, t.z), radius: 1.1, label: () => 'Терминал', use: () => ctx.engine.openTerminal(t.id, t.content) });
@@ -429,9 +450,35 @@ export class Chunk {
       }
       case 'table': case 'counter': case 'crateStatic': {
         const sx = e.sx ?? 1, sy = e.sy ?? 1, sz = e.sz ?? 1;
-        g.add(box(e.kind === 'counter' ? mats.amber : mats.wood, sx, sy, sz, 0, sy / 2, 0)); add();
-        this.staticBox(body, e.x, y + sy / 2, e.z, sx / 2, sy / 2, sz / 2, e.ry);
-        break;
+        if (e.kind === 'table') { // стол с ножками
+          g.add(box(mats.wood, sx, 0.06, sz, 0, sy - 0.03, 0));
+          const legW = 0.06; for (let lx of [-1, 1]) for (let lz of [-1, 1]) g.add(box(mats.wood, legW, sy - 0.06, legW, lx * (sx / 2 - 0.08), (sy - 0.06) / 2, lz * (sz / 2 - 0.08)));
+        } else { g.add(box(e.kind === 'counter' ? mats.amber : mats.wood, sx, sy, sz, 0, sy / 2, 0)); }
+        add(); this.staticBox(body, e.x, y + sy / 2, e.z, sx / 2, sy / 2, sz / 2, e.ry); break;
+      }
+      case 'bench': {
+        g.add(box(mats.wood, 1.6, 0.08, 0.4, 0, 0.35, 0));
+        for (let lx of [-0.65, 0.65]) { g.add(box(mats.metal, 0.06, 0.35, 0.4, lx, 0.18, 0)); g.add(box(mats.metal, 0.5, 0.06, 0.06, lx, 0.45, -0.12)); }
+        add(); this.staticBox(body, e.x, y + 0.22, e.z, 0.8, 0.22, 0.22, e.ry); break;
+      }
+      case 'shelf': {
+        for (let ly = 0; ly < 3; ly++) g.add(box(mats.wood, 0.9, 0.04, 0.4, 0, 0.3 + ly * 0.5, 0));
+        g.add(box(mats.metal, 0.04, 1.5, 0.4, -0.4, 0.75, 0)); g.add(box(mats.metal, 0.04, 1.5, 0.4, 0.4, 0.75, 0));
+        // банки/коробки на полках
+        for (let ly = 0; ly < 3; ly++) for (let k = 0; k < 2; k++) g.add(box(mats.amber, 0.18, 0.14, 0.18, -0.2 + k * 0.4, 0.42 + ly * 0.5, 0));
+        add(); this.staticBox(body, e.x, y + 0.75, e.z, 0.45, 0.75, 0.22, e.ry); break;
+      }
+      case 'trash': {
+        const tp = makeTrashPile(1.1); tp.position.set(0, 0.12, 0); g.add(tp); add(); break;
+      }
+      case 'fence': {
+        const len = e.sx ?? 6; const h = 1.4;
+        for (let seg = 0; seg < 3; seg++) {
+          const px = -len / 2 + seg * (len / 3) + len / 6;
+          g.add(box(mats.metal, 0.08, h, 0.08, px, h / 2, 0));
+          g.add(box(mats.wood, len / 3 - 0.06, h * 0.9, 0.04, px, h / 2, 0));
+        }
+        add(); this.staticBox(body, e.x, y + h / 2, e.z, len / 2, h / 2, 0.05, e.ry); break;
       }
       case 'antenna': {
         g.add(box(mats.metal, 0.12, 6, 0.12, 0, 3, 0)); g.add(box(mats.metal, 0.04, 3.2, 0.04, 1.2, 2.2, 0)); g.add(box(mats.metal, 0.04, 3.2, 0.04, -1.2, 2.2, 0)); g.add(box(mats.red, 0.2, 0.2, 0.2, 0, 6.1, 0));

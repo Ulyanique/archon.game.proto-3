@@ -10,7 +10,7 @@ export type Side = 'px' | 'nx' | 'pz' | 'nz';
 export interface GapSpec { side: Side; off: number; w: number; h: number; kind: 'open' | 'door' | 'weak' | 'hidden'; id?: string; hp?: number }
 export interface BuildingSpec {
   id: string; kind: 'hall' | 'shop' | 'workshop' | 'house' | 'clinic' | 'storage' | 'bunker' | 'ruin' | 'vault';
-  name: string; x: number; z: number; w: number; d: number; h: number; gaps: GapSpec[];
+  name: string; x: number; z: number; w: number; d: number; h: number; gaps: GapSpec[]; rot?: number;
 }
 export interface NpcSpec {
   id: string; name: string; role: string; x: number; z: number; dialogue: string;
@@ -21,7 +21,7 @@ export interface TerminalSpec { id: string; x: number; z: number; ry: number; co
 export interface PropSpec { id: string; kind: 'crate' | 'crateHeavy' | 'barrel' | 'barrelExp' | 'beam'; x: number; z: number; y?: number; ry: number }
 export interface EnemySpec { id: string; type: 'drone' | 'raider' | 'heavy' | 'turret'; x: number; z: number; y?: number; patrol: number }
 export interface ExtraSpec {
-  id: string; kind: 'generator' | 'bed' | 'medstation' | 'vending' | 'workbench' | 'radio' | 'sign' | 'breaker' | 'table' | 'counter' | 'lamp' | 'crateStatic' | 'antenna' | 'laundry' | 'cable';
+  id: string; kind: 'generator' | 'bed' | 'medstation' | 'vending' | 'workbench' | 'radio' | 'sign' | 'breaker' | 'table' | 'counter' | 'lamp' | 'crateStatic' | 'antenna' | 'laundry' | 'cable' | 'fence' | 'trash' | 'bench' | 'shelf';
   x: number; z: number; ry: number; text?: string; sx?: number; sy?: number; sz?: number;
 }
 export interface Area {
@@ -32,7 +32,7 @@ export interface Area {
   buildings: BuildingSpec[]; npcs: NpcSpec[]; lamps: { x: number; z: number }[]; containers: ContainerSpec[];
   terminals: TerminalSpec[]; props: PropSpec[]; enemies: EnemySpec[]; extras: ExtraSpec[];
 }
-export interface DecorSpec { t: 'rock' | 'pylon' | 'pod' | 'slab' | 'pipe'; x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; solid: boolean }
+export interface DecorSpec { t: 'rock' | 'pylon' | 'pod' | 'slab' | 'pipe' | 'tree' | 'bush'; x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; solid: boolean }
 export interface ChunkSpec {
   cx: number; cz: number; decor: DecorSpec[]; props: PropSpec[]; enemies: EnemySpec[]; containers: ContainerSpec[];
   terminals: TerminalSpec[]; extras: ExtraSpec[]; buildings: BuildingSpec[]; npcs: NpcSpec[]; lamps: { x: number; z: number }[];
@@ -72,14 +72,22 @@ function mkArea(p: Partial<Area> & { id: string; name: string; kind: Area['kind'
 }
 
 function buildStart() {
-  const s = mkArea({ id: 'tihiy_shlyuz', name: 'Тихий Шлюз', kind: 'settlement', x: 0, z: -90, radius: 62, flat: 50, fade: 95, start: true, powered: false });
-  const B = (id: string, kind: BuildingSpec['kind'], name: string, x: number, z: number, w: number, d: number, h: number, side: Side) =>
-    s.buildings.push({ id, kind, name, x, z, w, d, h, gaps: [{ side, off: 0, w: 2.4, h: 2.7, kind: 'open' }] });
-  B('start_hall', 'hall', 'Зал Совета', -20, -98, 12, 9, 4, 'px');
-  B('start_shop', 'shop', 'Лавка Зиновия', 20, -96, 10, 8, 3.6, 'nx');
-  B('start_work', 'workshop', 'Мастерская', 0, -66, 12, 9, 4.2, 'nz');
-  B('start_house', 'house', 'Общежитие', -23, -70, 9, 8, 3.4, 'px');
-  B('start_clinic', 'clinic', 'Медпункт', 23, -70, 8, 8, 3.4, 'nx');
+  const s = mkArea({ id: 'tihiy_shlyuz', name: 'Тихий Шлюз', kind: 'settlement', x: 0, z: -90, radius: 72, flat: 55, fade: 105, start: true, powered: false });
+  // Здания теперь с разными footprint: часть Г-образные через два бокса, часть с пристройками
+  // Главный принцип: не сетка, а двор + улица. Разворот к центру площади (0,-85)
+  const B = (id: string, kind: BuildingSpec['kind'], name: string, x: number, z: number, w: number, d: number, h: number, side: Side, rot = 0) =>
+    s.buildings.push({ id, kind, name, x, z, w, d, h, gaps: [{ side, off: 0, w: 2.4, h: 2.7, kind: 'open' }], ...(rot ? { rot } : {}) } as any);
+  B('start_hall', 'hall', 'Зал Совета', -21, -99, 13, 10, 4.6, 'px', 0.12);
+  B('start_shop', 'shop', 'Лавка Зиновия', 22, -102, 11, 8.5, 3.8, 'nx', -0.18);
+  B('start_work', 'workshop', 'Мастерская', 1, -62, 13, 9.5, 4.4, 'nz', 0.08);
+  B('start_house', 'house', 'Общежитие', -26, -68, 10, 9, 3.6, 'px', -0.22);
+  B('start_clinic', 'clinic', 'Медпункт', 25, -68, 9, 9, 3.5, 'nx', 0.15);
+  // Дополнительные пристройки, сараи, навесы — ломают «коробки в ряд»
+  B('shed_1', 'storage', 'Сарай', -12, -108, 5, 4, 2.6, 'pz', 0.3);
+  B('shed_2', 'storage', 'Склад', 12, -58, 6, 4.5, 2.8, 'pz', -0.25);
+  // Заборы/стены как декор вокруг
+  s.extras.push({ id: 'fence_1', kind: 'fence', x: -8, z: -75, ry: 0.2, sx: 18, sz: 1 } as any);
+  s.extras.push({ id: 'fence_2', kind: 'fence', x: 8, z: -88, ry: 1.4, sx: 14, sz: 1 } as any);
   const N = (id: string, name: string, role: string, x: number, z: number, dialogue: string, cloth: number, extra: Partial<NpcSpec> = {}) =>
     s.npcs.push({ id, name, role, x, z, dialogue, look: { cloth, skin: 0xc9a58a }, ...extra });
   N('npc_ignat', 'Игнат Баев', 'Староста', -18, -101, 'ignat', 0x5a4a38, { faction: 'obshchina' });
@@ -92,7 +100,10 @@ function buildStart() {
   N('npc_cleaner', 'Чистюля-3', 'Робот-уборщик', -8, -84, 'cleaner', 0xb08a30, { look: { cloth: 0xb08a30, skin: 0x777777, robot: true } });
   N('npc_om', 'Брат Ом', 'Адепт Свёртки', -11, -92, 'om', 0x7a2430);
   N('npc_lenz', 'Куратор Ленц', 'Агент «Эйдос»', 14, -58, 'lenz', 0x20262a, { faction: 'eidos' });
-  s.lamps.push({ x: -9, z: -80 }, { x: 9, z: -80 }, { x: -9, z: -101 }, { x: 9, z: -101 }, { x: 0, z: -56 }, { x: 0, z: -78 });
+  s.lamps.push({ x: -9, z: -80 }, { x: 9, z: -80 }, { x: -9, z: -101 }, { x: 9, z: -101 }, { x: 0, z: -56 }, { x: 0, z: -78 }, { x: -18, z: -108 }, { x: 14, z: -110 });
+  // деревья вокруг Тихого Шлюза — не мёртвый мир, а живой
+  s.extras.push({ id: 'tree_t0', kind: 'bench', x: -4, z: -82, ry: 0.2 } as any); // заглушка, реальные деревья — через decor
+  // растительность через decor будет добавлена в chunkSpec: отдельные деревья
   s.extras.push(
     { id: 'gen_main', kind: 'generator', x: 0, z: -92, ry: 0 },
     { id: 'radio_1', kind: 'radio', x: 6, z: -96, ry: 0.4 },
@@ -103,6 +114,12 @@ function buildStart() {
     { id: 'wb_1', kind: 'workbench', x: 4, z: -62, ry: Math.PI },
     { id: 'tbl_hall', kind: 'table', x: -24, z: -98, ry: 0, sx: 4, sy: 0.9, sz: 1.4 },
     { id: 'cnt_shop', kind: 'counter', x: 22, z: -97, ry: 0, sx: 5.2, sy: 1.1, sz: 0.9 },
+    // мебель/двери/мусор: детализация интерьеров
+    { id: 'bench_hall', kind: 'bench', x: -22, z: -101, ry: 0.1 } as any,
+    { id: 'shelf_shop', kind: 'shelf', x: 24, z: -99, ry: Math.PI / 2 } as any,
+    { id: 'trash_1', kind: 'trash', x: -8, z: -95, ry: 0.5 } as any,
+    { id: 'trash_2', kind: 'trash', x: 18, z: -82, ry: 1.0 } as any,
+    { id: 'trash_3', kind: 'trash', x: -14, z: -60, ry: 0.2 } as any,
   );
   s.terminals.push(
     { id: 'term_journal', x: -20.4, z: -73.2, ry: Math.PI, content: 'journal' },
@@ -283,6 +300,15 @@ export function chunkSpec(cx: number, cz: number): ChunkSpec {
       const s = 0.5 + rng() * 1.1;
       spec.decor.push({ t: 'pod', x: px, y: heightAt(px, pz) + s * 0.3, z: pz, sx: s, sy: s * 1.4, sz: s, ry: rng() * 6, solid: false });
     }
+  }
+  // деревья и кусты — живой мир, не пустыня
+  for (let k = 0; k < 6; k++) {
+    const x = x0 + rng() * CHUNK, z = z0 + rng() * CHUNK;
+    const s = 0.7 + rng() * 1.2;
+    // в поселениях реже, но есть — у заборов
+    if (nearArea(x, z, 4) && rng() < 0.6) continue;
+    const t: DecorSpec['t'] = rng() < 0.45 ? 'tree' : rng() < 0.7 ? 'bush' : 'tree';
+    spec.decor.push({ t, x, y: heightAt(x, z), z, sx: s, sy: s, sz: s, ry: rng() * 6.28, solid: t === 'tree' });
   }
   if (rng() < 0.14) {
     const { x, z } = R();

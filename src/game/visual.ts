@@ -157,7 +157,10 @@ export class Visual {
       const cache = new Map<string, string>();
       for (const l of ctx.lamps) {
         let mode = cache.get(l.area); if (!mode) { mode = this.lampMode(l.area); cache.set(l.area, mode); }
-        l.bulb.material = mode === 'on' ? mats.lampOn : mode === 'emerg' ? mats.lampEmerg : mats.lampOff;
+        // поддержка примитивов: если bulb — Group, переключаем все Mesh внутри
+        const matsOn = mode === 'on' ? mats.lampOn : mode === 'emerg' ? mats.lampEmerg : mats.lampOff;
+        if ((l.bulb as any).isMesh) (l.bulb as any).material = matsOn;
+        else (l.bulb as any).traverse?.((o: any) => { if (o.isMesh && o.material === mats.lampOn || o.material === mats.lampOff || o.material === mats.lampEmerg) o.material = matsOn; });
         if (l.glow) { l.glow.visible = mode !== 'off'; if (mode !== 'off') l.glow.material = glowMaterial(mode === 'on' ? 'on' : 'emerg'); }
         if (mode === 'off') continue;
         const d = l.pos.distanceToSquared(cam);
