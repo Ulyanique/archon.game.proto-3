@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
 import { repairCost } from './durability';
 import { skillCostFor, skillCap } from './skills';
+import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost, SLEEP_BASE, RAD_SCRUB_BASE, TRAIN_BASE } from './economy';
 import { bus } from './bus';
 
 export interface Character {
@@ -120,6 +121,13 @@ interface Game extends Snapshot {
   addRad: (n: number) => void;
   /** Изменить отношения компаньона. Возвращает новое значение. При rel < −40 Мира уходит навсегда (miraLeft). */
   adjustCompanionRel: (delta: number) => number;
+  /** «Стоки» экономики: ночёвка, дезактивация, обучение за кредиты, ремонт за кредиты. */
+  paySleep: () => boolean;
+  scrubRad: () => boolean;
+  trainSkill: (k: SkillKey) => boolean;
+  traderRepair: (id: string) => boolean;
+  /** Множитель цены для услуг (тот же, что у price buying). */
+  serviceMult: () => number;
 }
 
 let noteId = 1;
@@ -379,6 +387,68 @@ export const useGame = create<Game>((set, get) => ({
       }
     } else m = 0.35 + barter / 340 + (g.hasPerk('manipulator') ? 0.15 : 0);
     return Math.max(1, Math.round(d.value * m));
+  },
+  serviceMult: () => {
+    const g = get();
+    return buyMultiplier({
+      barter: g.skill('barter'),
+      cha: g.character.special.CHA,
+      hasNegotiator: g.hasPerk('negotiator'),
+      repObshchina: g.rep.obshchina,
+      repEidos: g.rep.eidos,
+      power: (g.flags.power ?? 'dark') as string,
+      complexCut: !!g.flags.complexCut,
+    });
+  },
+  paySleep: () => {
+    const g = get();
+    const cost = sleepCost(g.serviceMult());
+    if (g.credits < cost) { g.notify(`Не хватает кредитов — ночёвка ${cost} кр.`, 'bad'); return false; }
+    // В бою спать нельзя — но уже проверяется в engine.sleep; здесь тоже предупредим
+    g.removeItem('credits', cost);
+    // тот же эффект, что у engine.sleep, но без проверки threat — торговец гарантирует безопасность
+    set((s) => ({ credits: s.credits, time: (s.time + 480) % 1440, hunger: Math.min(100, s.hunger + 8), thirst: Math.min(100, s.thirst + 10), hp: get().maxHp(), stamina: 100 }));
+    try { (globalThis as any).__archon?.engine && ((globalThis as any).__archon.engine.stamina = 100); } catch {}
+    g.notify(`Вы переночевали в комнате над лавкой. −${cost} кр. Здоровье восстановлено.`, 'good');
+    return true;
+  },
+  scrubRad: () => {
+    const g = get();
+    if (g.rad <= 0) { g.notify('Вы чисты — дезактивация не нужна', 'info'); return false; }
+    const cost = radScrubCost(g.serviceMult());
+    if (g.credits < cost) { g.notify(`Не хватает кредитов — дезактивация ${cost} кр.`, 'bad'); return false; }
+    g.removeItem('credits', cost);
+    set({ rad: 0 });
+    g.notify(`Медик провёл полную дезактивацию. −${cost} кр. Радиация 0.`, 'good');
+    return true;
+  },
+  trainSkill: (k) => {
+    const g = get();
+    const cur = g.character.invested[k] || 0;
+    const cap = skillCap(g.character.perks);
+    if (g.skill(k) >= cap) { g.notify(cap === 80 ? 'Предел 80 — нужен перк «Мастер своего дела»' : 'Навык на максимуме', 'bad'); return false; }
+    const cost = trainCost(cur, g.serviceMult());
+    if (g.credits < cost) { g.notify(`Не хватает кредитов — обучение ${cost} кр.`, 'bad'); return false; }
+    g.removeItem('credits', cost);
+    const c = { ...g.character, invested: { ...g.character.invested, [k]: cur + 1 } };
+    set({ character: c });
+    const name = SKILLS.find((s) => s.key === k)?.name ?? k;
+    g.notify(`${name} +1 ранг (оплачено ${cost} кр.)`, 'good');
+    g.giveXp(4, 'обучение');
+    return true;
+  },
+  traderRepair: (id) => {
+    const g = get();
+    const d = g.durability[id] ?? 100;
+    if (d >= 100) { g.notify('Оружие в отличном состоянии', 'info'); return false; }
+    const cost = repairCreditCost(d, g.serviceMult());
+    if (cost <= 0) return false;
+    if (g.credits < cost) { g.notify(`Не хватает кредитов — ремонт ${cost} кр.`, 'bad'); return false; }
+    g.removeItem('credits', cost);
+    set((st) => ({ durability: { ...st.durability, [id]: 100 } }));
+    g.notify(`Оружие отремонтировано за ${cost} кр.`, 'good');
+    g.giveXp(4, 'ремонт у торговца');
+    return true;
   },
 }));
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useGame } from '@/game/store';
 import { ITEMS, RECIPES, SKILLS, WEAPON_IDS } from '@/game/data';
 import { wearBand, repairCost } from '@/game/durability';
+import { sleepCost, radScrubCost, repairCreditCost, trainCost } from '@/game/economy';
 import { getDialogue, getTerminal, STOCK, type DOpt } from '@/game/content';
 import { ctx } from '@/game/ctx';
 import { engine } from '@/game/engine';
@@ -80,9 +81,14 @@ function TradeView() {
   const buy = (id: string, n: number) => { const p = g.price(id, true) * n; if (!g.removeItem('credits', p)) { g.notify('Недостаточно кредитов', 'bad'); return; } g.addItem(id, n); if (id === 'relay_unit') g.setFlag('relaySold', true); g.notify(`Куплено: ${ITEMS[id].name}${n > 1 ? ' ×' + n : ''}`, 'good'); };
   const sell = (id: string, n: number) => { if (!g.removeItem(id, n)) return; g.addItem('credits', g.price(id, false) * n); g.notify(`Продано: ${ITEMS[id].name}${n > 1 ? ' ×' + n : ''}`); };
   const power = (g.flags.power ?? 'dark') as string;
+  // «Стоки» — услуги торговца (те же деньги, что и товары, но не лут)
+  const mult = g.serviceMult();
+  const sleepP = sleepCost(mult);
+  const radP = radScrubCost(mult);
+  const wornForTrader = [...new Set(g.inventory.map((s) => s.id).filter((id) => ITEMS[id]?.weapon || ITEMS[id]?.armor))].filter((id) => (g.durability[id] ?? 100) < 100).slice(0, 3);
   return (
     <Modal title={`Торговля — ${t.name}`} onClose={() => g.closeUi()} wide>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs"><Tag color="#5fd9a0">Ваши кредиты: {g.credits}</Tag><Tag color="#9fb0a6">Торговля {g.skill('barter')}</Tag>{power === 'dark' && <Tag color="#d8452f">Дефицит энергии: цены выше</Tag>}{(power === 'restored' || power === 'shared') && <Tag color="#5fd9a0">Энергия вернулась: цены ниже</Tag>}{g.flags.complexCut && <Tag color="#d8452f">Нехватка электроники</Tag>}</div>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs"><Tag color="#5fd9a0">Ваши кредиты: {g.credits}</Tag><Tag color="#9fb0a6">Торговля {g.skill('barter')} · Харизма {g.character.special.CHA}</Tag>{power === 'dark' && <Tag color="#d8452f">Дефицит энергии: цены выше</Tag>}{(power === 'restored' || power === 'shared') && <Tag color="#5fd9a0">Энергия вернулась: цены ниже</Tag>}{g.flags.complexCut && <Tag color="#d8452f">Нехватка электроники</Tag>}</div>
       <div className="grid gap-3 md:grid-cols-2">
         <div><div className="mb-1 text-[10px] uppercase tracking-widest text-[#e3a23c]">Товары</div>
           <div className="max-h-[48vh] space-y-1 overflow-y-auto">{stock.map((id) => (
@@ -92,6 +98,18 @@ function TradeView() {
           <div className="max-h-[48vh] space-y-1 overflow-y-auto">{sellable.map((s) => (
             <div key={s.id} className="flex items-center justify-between border border-[#1d2420] bg-[#101412] px-2 py-1 text-sm"><div className="text-[#e8dcc4]">{ITEMS[s.id].name} <span className="text-[#7d8a82]">×{s.qty}</span></div><div className="flex items-center gap-1"><span className="text-[#5fd9a0]">{g.price(s.id, false)}</span><Btn onClick={() => sell(s.id, 1)}>×1</Btn>{s.qty > 1 && <Btn onClick={() => sell(s.id, s.qty)}>все</Btn>}</div></div>
           ))}{sellable.length === 0 && <div className="py-4 text-center text-sm text-[#7d8a82]">Нечего продавать</div>}</div></div>
+      </div>
+      <div className="mt-3 border-t border-[#2a3630] pt-2">
+        <div className="mb-1 text-[10px] uppercase tracking-widest text-[#e3a23c]">Услуги — куда девать кредиты</div>
+        <div className="grid gap-1.5 md:grid-cols-3">
+          <div className="border border-[#1d2420] bg-[#101412] p-2"><div className="text-xs text-[#e8dcc4]">Ночёвка — 8 ч + здоровье</div><div className="text-[10px] text-[#7d8a82]">Комната над лавкой, охрана включена</div><Btn variant="amber" className="mt-1 w-full" onClick={() => g.paySleep()}>Спать — {sleepP} кр.</Btn></div>
+          <div className="border border-[#1d2420] bg-[#101412] p-2"><div className="text-xs text-[#e8dcc4]">Дезактивация — снять всю радиацию</div><div className="text-[10px] text-[#7d8a82]">У медика, без антирада. Сейчас {Math.round(g.rad)} рад</div><Btn variant="amber" className="mt-1 w-full" disabled={g.rad <= 0} onClick={() => g.scrubRad()}>{g.rad > 0 ? `Очистить — ${radP} кр.` : 'Чисто'}</Btn></div>
+          <div className="border border-[#1d2420] bg-[#101412] p-2"><div className="text-xs text-[#e8dcc4]">Ремонт у торговца — за кредиты</div><div className="text-[10px] text-[#7d8a82]">Альтернатива верстаку (металлолом)</div>{wornForTrader.length === 0 ? <div className="mt-1 text-[11px] text-[#7d8a82]">Нечего чинить</div> : wornForTrader.map((id) => { const c = repairCreditCost(g.durability[id] ?? 100, mult); return <Btn key={id} variant="amber" className="mt-1 w-full text-xs" onClick={() => g.traderRepair(id)}>{ITEMS[id].name.slice(0, 14)} — {c} кр.</Btn>; })}</div>
+        </div>
+        <div className="mt-2 border border-[#1d2420] bg-[#0d100e] p-2">
+          <div className="mb-1 text-[10px] uppercase tracking-widest text-[#e3a23c]">Обучение навыку — за кредиты (дороже с рангом, Торговля/Харизма снижают цену)</div>
+          <div className="grid gap-1 md:grid-cols-3">{(['smallArms', 'medicine', 'repair', 'speech', 'survival', 'electronics'] as const).map((k) => { const cur = g.character.invested[k] || 0; const c = trainCost(cur, mult); const nm = SKILLS.find((s) => s.key === k)!.name; return <Btn key={k} variant="amber" className="text-xs" onClick={() => g.trainSkill(k)}>{nm} (+1) — {c} кр.</Btn>; })}<Btn variant="ghost" className="text-xs" onClick={() => g.setUi({ trade: null, panel: 'skills' as any })}>Все навыки — в окне персонажа</Btn></div>
+        </div>
       </div>
     </Modal>
   );
