@@ -8,6 +8,7 @@ import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame, makeTrashPile } from './prefabs';
 import { annexesFor, acUnit, drainPipe, canopy, balcony } from './building-kit';
 import { furnishFor } from './interior-kit';
+import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -259,6 +260,17 @@ export class Chunk {
       if (b.kind === 'house' && hash2(b.x, b.z, 17) > 0.82) {
         const bal = balcony(2.2, 0.9); bal.position.set(b.x - this.cx * CHUNK, y + hb * 0.45, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal);
       }
+      // плющ на северной стене (где тень) — живой мир
+      if (hash2(b.x * 11, b.z * 7, 33) > 0.72 && b.kind !== 'bunker') {
+        const ivy = ivyPlane(b.w * 0.6, b.h * 0.55); ivy.position.set(b.x - this.cx * CHUNK, y + b.h * 0.35, b.z - b.d / 2 - 0.16 - this.cz * CHUNK); this.group.add(ivy);
+      }
+      // бурьян у цоколя
+      for (let k = 0; k < 2; k++) if (hash2(b.x + k * 9, b.z - k * 7, 44 + k) > 0.55) {
+        const wc = weedCluster(0.8 + Math.random() * 0.4);
+        wc.position.set(b.x + (Math.random() - 0.5) * (b.w - 0.6) - this.cx * CHUNK, y + 0.02, b.z + b.d / 2 + 0.2 - this.cz * CHUNK); this.group.add(wc);
+      }
+      // мох пятнами
+      if (hash2(b.x * 13, b.z * 17, 55) > 0.78) { const mp = mossPatch(); mp.position.set(b.x - this.cx * CHUNK + (Math.random() - 0.5) * 2, y + 0.06, b.z - this.cz * CHUNK + (Math.random() - 0.5) * 2); this.group.add(mp); }
       // интерьер — мебель внутри (только для стартовой локации пока, чтобы не спамить весь мир)
       if (b.kind !== 'ruin' && this.areas.some(a => a.id === 'tihiy_shlyuz' && a.buildings.includes(b))) {
         for (const f of furnishFor(b)) {
