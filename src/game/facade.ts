@@ -25,7 +25,7 @@ const COL_STEP = 1.72;
 const COL_INSET = 1.15;
 const DEAD_BAY = 0.18;
 /** Доля окон, которые горят, в поселениях с электричеством. */
-const LIT_RATIO = 0.13;
+const LIT_RATIO = 0.28;
 
 export function windowPlacements(b: BuildingSpec, baseY = 0, litAllowed = true): WindowSpec[] {
   // Руины — это стена без крыши и часто проломы; рисовать «регулярные окна» глупо.

@@ -23,6 +23,8 @@ const WALL_MAT: Record<string, THREE.Material> = {
 function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
   const t = 0.4, out: SBox[] = [];
   const wm = WALL_MAT[b.kind] ?? mats.concrete;
+  // модульность: цоколь + карниз разбивают силуэт коробки (дешево, 2 бокса)
+  if (b.kind !== 'ruin') { out.push({ x: b.x, y: y + 0.22, z: b.z, sx: b.w + 0.5, sy: 0.44, sz: b.d + 0.5, mat: mats.concreteDark }); out.push({ x: b.x, y: y + b.h + 0.08, z: b.z, sx: b.w + 0.55, sy: 0.16, sz: b.d + 0.55, mat: mats.concreteDark }); }
   for (const side of ['px', 'nx', 'pz', 'nz'] as Side[]) {
     const alongX = side === 'pz' || side === 'nz';
     const L = alongX ? b.w : b.d;

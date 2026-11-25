@@ -1154,9 +1154,9 @@ export class Engine {
     m.uTop.value.copy(s.top); m.uHor.value.copy(s.hor); m.uSun.value.copy(s.sunDir); m.uSunCol.value.copy(s.sun); m.uNight.value = s.night;
     this.sun.color.copy(s.sun); this.sun.intensity = s.sunI;
     this.sunDirV.copy(s.lightDir);
-    this.hemi.color.copy(s.hs); this.hemi.groundColor.copy(s.hg); this.hemi.intensity = s.hi;
-    this.scene.environmentIntensity = 0.1 + (1 - s.night) * 0.25;
-    this.renderer.toneMappingExposure = 0.95 + s.night * 0.25;
+    this.hemi.color.copy(s.hs); this.hemi.groundColor.copy(s.hg); this.hemi.intensity = s.hi * (s.night > 0.5 ? 1.35 : 1.0);
+    this.scene.environmentIntensity = 0.12 + (1 - s.night) * 0.28;
+    this.renderer.toneMappingExposure = 0.98 + s.night * 0.22;
     const base = (this.scene.fog as THREE.Fog);
     const q2 = Q[useGame.getState().settings.quality];
     base.near = q2.R * 12; base.far = q2.R * 64 * 0.92 * (1 - s.night * 0.14);
