@@ -3,8 +3,6 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Physics, RAPIER } from './physics';
 import { ctx, newWorldState } from './ctx';
 import { exposurePerSecond, sicknessDamage, nearestZone, RAD_SICK_AT, RAD_CRITICAL_AT } from './radiation';
-import { wearPerShot, dmgFactor, jamChance } from './durability';
-import { tacticalAp, apCostFor, movementSpreadFactor, FOCUS_COST, OVERWATCH_COST, FOCUS_SPREAD, FOCUS_DMG, OVERWATCH_SPREAD, OVERWATCH_DMG } from './tactics';
 import { useGame, useHud, isUiOpen, type Character } from './store';
 import { ITEMS, type WeaponStats } from './data';
 import { ChunkManager } from './world';
@@ -16,7 +14,8 @@ import { makeSky, Particles, skyAt, shared, mats, glowMaterial } from './gfx';
 import { QUESTS } from './content';
 import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
 import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
-import { newRecoil, addRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
+import { newRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
+import { Weapons } from './weapons';
 import { bus } from './bus';
 import { writeSave, readSave } from './save';
 import { getDialogue, RADIO_LINES } from './content';
@@ -30,12 +29,11 @@ const LOCKS: Record<string, { name: string; keycard?: boolean; hack?: number; pi
   door_bunker: { name: 'Шлюз Ω-3', keycard: true, hack: 45, pick: 55 },
 };
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const UNARMED: WeaponStats = { skill: 'unarmed', kind: 'melee', dmg: 8, vel: 6, bm: 1.0, rpm: 100, mag: 0, ammo: '', pellets: 1, spread: 0, reload: 0, ap: 2, pen: 0, auto: false, recoil: 0.2, drag: 0, grav: 0, range: 2, len: 0.3, snd: 0 };
 
 export class Engine {
   renderer!: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(75, 1, 0.1, 7000);
   container!: HTMLElement; canvas!: HTMLCanvasElement;
-  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles;
+  physics!: Physics; mgr = new ChunkManager(); combat!: Combat; audio = new AudioManager(); fx!: Particles; weapons!: Weapons;
   sky!: THREE.Mesh; sun!: THREE.DirectionalLight; hemi!: THREE.HemisphereLight; flash!: THREE.SpotLight; lampLights: THREE.PointLight[] = [];
   inited = false; running = false; raf = 0; last = 0; acc = 0; alpha = 0;
   // игрок
@@ -65,6 +63,7 @@ export class Engine {
     bus.on('companion:recruit', () => this.recruitMira());
     bus.on('companion:dismiss', () => this.dismissMira());
     bus.on('world:power', () => this.lampT = 0);
+    this.weapons = new Weapons(this as any);
   }
 
   // ======================= ИНИЦИАЛИЗАЦИЯ =======================
@@ -575,192 +574,21 @@ export class Engine {
   lookDir() { return V(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch)); }
   playerEye() { return this.eye; }
 
-  // ======================= ДЕЙСТВИЯ ИГРОКА =======================
-  weapon(): { id: string | null; w: WeaponStats } {
-    const id = useGame.getState().equipped.weapon;
-    return { id, w: id && ITEMS[id]?.weapon ? ITEMS[id].weapon! : UNARMED };
-  }
-  handleActions(real: number) {
-    const G = useGame.getState();
-    this.fireT -= real; this.swapT -= real; this.meleeT -= real;
-    this.aimT += ((this.aim && this.reloadT <= 0 ? 1 : 0) - this.aimT) * Math.min(1, real * 10);
-    this.bloom = Math.max(0, this.bloom - real * 3);
-    this.kick = Math.max(0, this.kick - real * 6);
-    this.vmKick = Math.max(0, this.vmKick - real * 8);
-    if (this.reloadT > 0) {
-      this.reloadT -= real;
-      if (this.reloadT <= 0) this.finishReload();
-    }
-    const { id, w } = this.weapon();
-    const wantFire = (w.auto ? this.fireHeld : this.fireClick) && this.alive;
-    this.fireClick = false;
-    if (this.heldProp && (this.fireHeld === true) && wantFire) { this.throwHeld(); this.fireHeld = false; return; }
-    if (wantFire && this.fireT <= 0 && this.swapT <= 0 && this.reloadT <= 0 && !(this.tact.on && this.tact.phase !== 'player')) {
-      if (w.kind === 'gun') {
-        const mag = id ? G.mags[id] ?? 0 : 0;
-        const wear = id ? G.durability[id] ?? 100 : 100;
-        if (wear <= 0) { this.audio.click(); G.notify('Оружие сломано — нужен ремонт на верстаке', 'bad'); this.fireT = 0.5; }
-        else if (wear <= 20 && Math.random() < jamChance(wear)) { this.audio.click(); G.notify('Осечка! Оружие просит ремонта.', 'bad'); this.fireT = 0.8; }
-        else if (mag <= 0) { this.audio.click(); this.fireT = 0.25; if (G.count(w.ammo) > 0) this.reload(); else if (this.fireClick || !w.auto) G.notify('Нет патронов', 'bad'); }
-        else if (this.tactCost(w.ap)) this.shootGun(id!, w);
-      } else if (w.kind === 'melee') { if (this.tactCost(w.ap)) this.melee(id!, w); }
-      else if (w.kind === 'thrown' && id && G.count(id) > 0) { if (this.tactCost(w.ap)) this.throwGrenade(id, w); }
-    }
-    // фонарик / FOV
-    const s = G.settings;
-    const baseFov = s.fov, zoom = w.spread < 0.2 && w.kind === 'gun' ? 0.35 : 0.72;
-    const fov = baseFov * (1 - this.aimT * (1 - zoom));
-    if (Math.abs(this.camera.fov - fov) > 0.05) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
-  }
-
-  tactCost(cost: number): boolean {
-    if (!this.tact.on) return true;
-    if (this.tact.phase !== 'player') return false;
-    const need = apCostFor(cost, useGame.getState().hasPerk('fast_reflex'));
-    if (this.tact.ap < need) { useGame.getState().notify('Недостаточно очков действий', 'bad'); this.fireT = 0.3; return false; }
-    this.tact.ap -= need; this.tact.act = 0.55;
-    return true;
-  }
-  toggleTactical() {
-    const G = useGame.getState();
-    if (this.tact.on) { this.tact.on = false; G.notify('Реальное время'); return; }
-    this.tact.on = true; this.tact.phase = 'player';
-    this.tact.maxAp = tacticalAp(G.character.special.AGI, G.hasPerk('fast_reflex')); this.tact.ap = this.tact.maxAp; this.tact.act = 0; this.tact.focus = false; this.tact.overwatch = false;
-    G.notify('Тактический режим: время идёт, пока вы действуете. Enter — закончить ход. Q — прицел (1 ОД), V — овервотч (3 ОД).', 'good');
-  }
-  endTurn() { if (!this.tact.on || this.tact.phase !== 'player') return; this.tact.phase = 'enemy'; this.tact.enemyT = 2.6; this.tact.act = 0; this.tact.focus = false; useGame.getState().notify(this.tact.overwatch ? 'Овервотч — ждём движения врага…' : 'Ход противников…'); }
-  tactFocus() {
-    if (!this.tact.on || this.tact.phase !== 'player') return;
-    if (this.tact.focus) { useGame.getState().notify('Уже целитесь — следующий выстрел усилен', 'good'); return; }
-    if (!this.tactCost(FOCUS_COST)) return;
-    this.tact.focus = true; useGame.getState().notify('Прицеливание: следующий выстрел ×0.5 разброс, ×1.5 урон (1 ОД)', 'good');
-  }
-  tactOverwatch() {
-    if (!this.tact.on || this.tact.phase !== 'player') return;
-    if (this.tact.overwatch) { useGame.getState().notify('Овервотч уже активен', 'good'); return; }
-    if (!this.tactCost(OVERWATCH_COST)) return;
-    this.tact.overwatch = true; useGame.getState().notify('Овервотч: авто-выстрел в ход врага (3 ОД)', 'good');
-  }
-  tryOverwatchShot() {
-    if (!this.tact.on || !this.tact.overwatch || this.tact.phase !== 'enemy') return;
-    const G = useGame.getState(); const { id, w } = this.weapon();
-    if (!id || !w || w.kind !== 'gun') return;
-    if ((G.mags[id] ?? 0) <= 0) return;
-    // ищем ближайшего видимого врага
-    let best: Actor | null = null; let bestD = Infinity;
-    for (const a of (ctx.actors as Set<Actor>)) { if (a.dead || a.faction !== 'hostile') continue; const d = a.chestPos().distanceTo(this.camera.position); if (d > 55) continue; const dir = a.chestPos().sub(this.camera.position).normalize(); const hit = this.physics.cast(this.camera.position, dir, d + 1, this.playerCol); if (hit?.ref?.type === 'actor' && (hit.ref.obj as Actor) === a && d < bestD) { best = a; bestD = d; } }
-    if (!best) return;
-    this.tact.overwatch = false;
-    // авто-прицел на цель
-    const o = this.camera.position.clone(); const dir0 = best.chestPos().sub(o).normalize();
-    const spread = this.effectiveSpread(w) * OVERWATCH_SPREAD * Math.PI / 180; const wearMul = dmgFactor(G.durability[id] ?? 100) * OVERWATCH_DMG;
-    const right = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = V().crossVectors(right, dir0).normalize();
-    for (let i = 0; i < w.pellets; i++) { const r = Math.sqrt(Math.random()) * spread, a = Math.random() * 6.283; const d = dir0.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize(); this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: wearMul }); }
-    G.setMag(id, Math.max(0, (G.mags[id] ?? 0) - 1)); G.wearWeapon(id, wearPerShot(w));
-    this.fireT = 0.4; this.audio.shot(undefined, w.snd, !!w.energy); this.kick += w.recoil * 0.9; this.bloom += 1.2 * w.recoil; addRecoil(this.recoil, w.recoil, false);
-    G.notify('Овервотч — огонь!', 'good');
-  }
-
-  effectiveSpread(w: WeaponStats): number {
-    const G = useGame.getState();
-    const skill = G.skill(w.skill) / 100;
-    let s = w.spread * (1.55 - skill) * (1 - (G.character.special.PER - 5) * 0.02);
-    if (this.aim) s *= G.hasPerk('sniper') ? 0.25 : 0.5;
-    if (this.tact.focus) s *= FOCUS_SPREAD;
-    if (this.crouched) s *= 0.8;
-    s *= movementSpreadFactor(this.speedNow, this.aim, this.tact.on);
-    if (!this.grounded) s *= 2.5;
-    return s + this.bloom * 0.35;
-  }
-
-  shootGun(id: string, w: WeaponStats) {
-    const G = useGame.getState();
-    G.setMag(id, Math.max(0, (G.mags[id] ?? 0) - 1));
-    const wear = G.durability[id] ?? 100;
-    G.wearWeapon(id, wearPerShot(w));
-    this.fireT = 60 / w.rpm;
-    const o = this.camera.position.clone();
-    const dir0 = this.lookDir();
-    const spread = this.effectiveSpread(w) * Math.PI / 180;
-    let dmgMul0 = dmgFactor(wear);
-    if (this.tact.focus) { dmgMul0 *= FOCUS_DMG; this.tact.focus = false; }
-    const wearMul = dmgMul0;
-    const right = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), up = V().crossVectors(right, dir0).normalize();
-    for (let i = 0; i < w.pellets; i++) {
-      const r = Math.sqrt(Math.random()) * spread, a = Math.random() * 6.283;
-      const d = dir0.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
-      const origin = o.clone().addScaledVector(d, 0.5).addScaledVector(right, 0.12).addScaledVector(up, -0.1);
-      // выстрел от прицела, но трассер из дула
-      this.combat.fire({ origin: o.clone().addScaledVector(d, 0.4), dir: d, w, owner: 'player', dmgMul: wearMul });
-      void origin;
-    }
-    this.audio.shot(undefined, w.snd, !!w.energy);
-    this.kick += w.recoil * 0.9 * (this.aim ? 0.6 : 1); this.vmKick = 1; this.bloom += 1.2 * w.recoil;
-    addRecoil(this.recoil, w.recoil, this.aim);
-    this.sinceShot = 0;
-    this.fx.emit(o.clone().addScaledVector(dir0, 0.9), w.energy ? (w.color ?? 0x66ffcc) : 0xffc060, 6, 3, 0.12, 0, dir0);
-    this.combat.light.position.copy(o).addScaledVector(dir0, 1.2); this.combat.light.intensity = Math.max(this.combat.light.intensity, 6); this.combat.light.color.set(w.energy ? 0x66ffcc : 0xffa050);
-    if ((G.mags[id] ?? 1) - 0 <= 0 && G.count(w.ammo) > 0) setTimeout(() => this.reload(), 150);
-  }
-
-  melee(id: string, w: WeaponStats) {
-    const G = useGame.getState();
-    if (this.meleeT > 0) return;
-    this.meleeT = 60 / w.rpm; this.fireT = 60 / w.rpm; this.vmKick = 1.5;
-    const o = this.camera.position.clone(), d = this.lookDir();
-    const hit = this.physics.cast(o, d, w.range ?? 2.2, this.playerCol);
-    const skill = G.skill(w.skill) / 100;
-    this.audio.click();
-    if (!hit) return;
-    const wear = G.durability[id] ?? 100;
-    G.wearWeapon(id, wearPerShot(w)); // изнашивается только попадание, не взмахи в воздух
-    const dmg = w.dmg * (1 + G.character.special.STR * 0.06) * (0.6 + skill * 0.7) * dmgFactor(wear);
-    const ref = hit.ref;
-    const imp = d.clone().multiplyScalar(w.bm * 9 * (0.7 + G.character.special.STR * 0.07));
-    if (ref?.type === 'actor') { const a = ref.obj as Actor; a.damage(dmg, a.partAt(hit.point), 'player', d); if (!a.dead) a.push(imp, 0.5); }
-    else if (ref?.type === 'prop') { const p = ref.obj as Prop; p.body.applyImpulseAtPoint({ x: imp.x, y: imp.y, z: imp.z }, { x: hit.point.x, y: hit.point.y, z: hit.point.z }, true); p.damage(dmg * 0.5, 'player'); }
-    else if (ref?.type === 'door') ref.obj.damage(dmg * (ref.obj.kind === 'weak' ? 0.5 : 0.04));
-    this.fx.emit(hit.point, 0xddccaa, 6, 2.5, 0.4, 9, hit.normal);
-    this.audio.thud(hit.point, 0.6);
-    ctx.noise?.(hit.point, 14);
-  }
-
-  throwGrenade(id: string, w: WeaponStats) {
-    const G = useGame.getState();
-    if (!G.removeItem(id, 1)) return;
-    this.fireT = 0.8; this.vmKick = 1.2;
-    const d = this.lookDir();
-    const p = new Prop('loose_' + this.loose++, 'grenade', this.camera.position.x + d.x * 0.6, this.camera.position.y + d.y * 0.6, this.camera.position.z + d.z * 0.6, 0);
-    const pv = this.playerBody.linvel();
-    const speed = 12 + G.character.special.STR * 0.9;
-    p.body.setLinvel({ x: d.x * speed + pv.x, y: d.y * speed + 2 + pv.y, z: d.z * speed + pv.z }, true);
-    p.fuse = 3.0; p.thrownBy = 'player'; ctx.props.set(p.id, p);
-    this.audio.click();
-    if (G.count(id) < 1) this.buildViewModel();
-    void w;
-  }
-
-  reload() {
-    const G = useGame.getState(); const { id, w } = this.weapon();
-    if (!id || w.kind !== 'gun' || this.reloadT > 0) return;
-    clearRecoil(this.recoil);
-    const cur = G.mags[id] ?? 0;
-    if (cur >= w.mag) return;
-    if (G.count(w.ammo) < 1) { G.notify('Нет патронов', 'bad'); return; }
-    if (!this.tactCost(2)) return;
-    this.reloadWpn = id;
-    this.reloadDur = w.reload * (G.hasPerk('fast_reflex') ? 0.7 : 1) * (1.2 - G.character.special.AGI * 0.02);
-    this.reloadT = this.reloadDur;
-    this.audio.reload();
-  }
-  finishReload() {
-    const G = useGame.getState(); const id = this.reloadWpn;
-    if (!id || G.equipped.weapon !== id) return;
-    const w = ITEMS[id].weapon!;
-    const cur = G.mags[id] ?? 0;
-    const n = Math.min(w.mag - cur, G.count(w.ammo));
-    if (n > 0) { G.removeItem(w.ammo, n); G.setMag(id, cur + n); }
-  }
+  // ======================= ДЕЙСТВИЯ ИГРОКА (делегировано в Weapons) =======================
+  weapon() { return this.weapons.weapon(); }
+  handleActions(real: number) { this.weapons.handleActions(real); }
+  tactCost(cost: number) { return this.weapons.tactCost(cost); }
+  toggleTactical() { this.weapons.toggleTactical(); }
+  endTurn() { this.weapons.endTurn(); }
+  tactFocus() { this.weapons.tactFocus(); }
+  tactOverwatch() { this.weapons.tactOverwatch(); }
+  tryOverwatchShot() { this.weapons.tryOverwatchShot(); }
+  effectiveSpread(w: WeaponStats) { return this.weapons.effectiveSpread(w); }
+  shootGun(id: string, w: WeaponStats) { this.weapons.shootGun(id, w); }
+  melee(id: string, w: WeaponStats) { this.weapons.melee(id, w); }
+  throwGrenade(id: string, w: WeaponStats) { this.weapons.throwGrenade(id, w); }
+  reload() { this.weapons.reload(); }
+  finishReload() { this.weapons.finishReload(); }
 
   toggleGrab() {
     if (this.heldProp) { this.dropHeld(); return; }
