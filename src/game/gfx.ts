@@ -38,11 +38,13 @@ export function detail(): THREE.DataTexture {
 }
 
 /** Трипланарная детализация по мировым координатам (работает и для InstancedMesh). */
-export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, strength = 0.9) {
+export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, strength = 0.9, panel = 0, streak = 0) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: detail() };
     sh.uniforms.uScale = { value: scale };
     sh.uniforms.uStr = { value: strength };
+    sh.uniforms.uPanel = { value: panel };
+    sh.uniforms.uStreak = { value: streak };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -53,19 +55,38 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
         #endif
         wp_ = modelMatrix * wp_; vWPos = wp_.xyz; vWNor = normalize(mat3(modelMatrix) * wn_);`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor; uniform sampler2D uDetail; uniform float uScale; uniform float uStr;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor; uniform sampler2D uDetail; uniform float uScale; uniform float uStr; uniform float uPanel; uniform float uStreak;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 bn_ = abs(vWNor); bn_ /= (bn_.x + bn_.y + bn_.z + 1e-4);
         float d1_ = texture2D(uDetail, vWPos.yz * uScale).r * bn_.x + texture2D(uDetail, vWPos.xz * uScale).r * bn_.y + texture2D(uDetail, vWPos.xy * uScale).r * bn_.z;
         float d2_ = texture2D(uDetail, vWPos.yz * uScale * 0.23).r * bn_.x + texture2D(uDetail, vWPos.xz * uScale * 0.23).r * bn_.y + texture2D(uDetail, vWPos.xy * uScale * 0.23).r * bn_.z;
         float dtl_ = mix(1.0, (0.45 + d1_ * 0.9) * (0.6 + d2_ * 0.8), uStr);
-        diffuseColor.rgb *= dtl_;`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor * (0.75 + 0.5 * dtl_), 0.0, 1.0);');
+        diffuseColor.rgb *= dtl_;
+        // модульные швы — трипланарная сетка панелей 1–3м, темнит шов
+        if (uPanel > 0.001) {
+          vec2 uvX_ = vWPos.yz * uPanel; vec2 uvY_ = vWPos.xz * uPanel; vec2 uvZ_ = vWPos.xy * uPanel;
+          float jX_ = max(step(0.965, fract(uvX_.x)), step(0.965, fract(uvX_.y)));
+          float jY_ = max(step(0.965, fract(uvY_.x)), step(0.965, fract(uvY_.y)));
+          float jZ_ = max(step(0.965, fract(uvZ_.x)), step(0.965, fract(uvZ_.y)));
+          float joint_ = jX_ * bn_.x + jY_ * bn_.y + jZ_ * bn_.z;
+          // фаска: чуть темнее + шероховатее
+          diffuseColor.rgb *= 1.0 - joint_ * 0.32;
+        }
+        // потёки ржавчины — вертикальные тёмные полосы, только если uStreak>0
+        if (uStreak > 0.001) {
+          float vStreak_ = texture2D(uDetail, vec2(vWPos.x * 0.18 + vWPos.z * 0.07, vWPos.y * 0.12)).r;
+          float streakMask_ = smoothstep(0.58, 0.82, vStreak_) * uStreak;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.45, 0.28, 0.18), streakMask_ * 0.55);
+        }
+        // микрозатенение на изломах — по детали как fake AO
+        diffuseColor.rgb *= 0.92 + d2_ * 0.08;
+        `)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor * (0.75 + 0.5 * dtl_), 0.0, 1.0);\n if (uPanel > 0.001) roughnessFactor = min(1.0, roughnessFactor + 0.18 * (max(step(0.965, fract(vWPos.yz * uPanel).x), step(0.965, fract(vWPos.yz * uPanel).y)) * bn_.x + max(step(0.965, fract(vWPos.xz * uPanel).x), step(0.965, fract(vWPos.xz * uPanel).y)) * bn_.y + max(step(0.965, fract(vWPos.xy * uPanel).x), step(0.965, fract(vWPos.xy * uPanel).y)) * bn_.z));');
   };
   return mat;
 }
 
-const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9) => applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str);
+const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9, panel = 0, streak = 0) => applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str, panel, streak);
 export function makeFoliageSpec(count: number, seeded: () => number) {
   const pos: number[] = [], scl: number[] = [], col: number[] = [];
   for (let i = 0; i < count; i++) { pos.push((seeded() - 0.5) * 38, 0, (seeded() - 0.5) * 38); scl.push(0.6 + seeded() * 0.6, 0.9 + seeded() * 0.5, 1); const c = seeded() < 0.5 ? 0x5a6a4a : 0x6a5a3a; col.push((c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255); }
@@ -73,15 +94,15 @@ export function makeFoliageSpec(count: number, seeded: () => number) {
 }
 
 export const mats = {
-  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.055, 0.75),
-  concrete: std(0x8a8c88, 0.95, 0.02, 0.25, 1.2),
-  concreteDark: std(0x4d504f, 0.92, 0.04, 0.25, 1.2),
-  metal: std(0x3c4146, 0.5, 0.75, 0.4),
-  rust: std(0x7a4a30, 0.9, 0.4, 0.3, 1.1),
-  amber: std(0xb5762a, 0.7, 0.3, 0.3),
-  green: std(0x4a5c4c, 0.8, 0.2, 0.3),
-  wood: std(0x6b5238, 0.9, 0, 0.5),
-  plastic: std(0x55606a, 0.55, 0.05, 0.6, 0.5),
+  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.055, 0.75, 0, 0),
+  concrete: std(0x8a8c88, 0.95, 0.02, 0.25, 1.2, 0.38),
+  concreteDark: std(0x4d504f, 0.92, 0.04, 0.25, 1.2, 0.42),
+  metal: std(0x3c4146, 0.5, 0.75, 0.4, 0.4, 0.85),
+  rust: std(0x7a4a30, 0.9, 0.4, 0.3, 1.1, 0.28, 0.65),
+  amber: std(0xb5762a, 0.7, 0.3, 0.3, 0.3, 0, 0),
+  green: std(0x4a5c4c, 0.8, 0.2, 0.3, 0.3, 0.35),
+  wood: std(0x6b5238, 0.9, 0, 0.5, 0.5, 0.6),
+  plastic: std(0x55606a, 0.55, 0.05, 0.6, 0.5, 0, 0),
   black: new THREE.MeshStandardMaterial({ color: 0x0c0d0e, roughness: 0.35, metalness: 0.9 }),
   irid: new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.25, metalness: 1, envMapIntensity: 1.2 }),
   bio: new THREE.MeshStandardMaterial({ color: 0x1e4a2c, roughness: 0.4, metalness: 0.1, emissive: 0x22ff88, emissiveIntensity: 0.55 }),
@@ -93,9 +114,9 @@ export const mats = {
   skin: new THREE.MeshStandardMaterial({ color: 0xc9a58a, roughness: 0.8 }),
   glow: new THREE.MeshBasicMaterial({ color: 0xff8a2a }),
   red: new THREE.MeshBasicMaterial({ color: 0xff2a1a }),
-  explosive: std(0x9a2a1c, 0.6, 0.4, 0.5, 0.5),
-  door: std(0x555a50, 0.6, 0.6, 0.35),
-  panel: std(0x7f8280, 0.95, 0.02, 0.25, 0.8),
+  explosive: std(0x9a2a1c, 0.6, 0.4, 0.5, 0.5, 0.5, 0.4),
+  door: std(0x555a50, 0.6, 0.6, 0.35, 0.4, 0.6),
+  panel: std(0x7f8280, 0.95, 0.02, 0.25, 0.8, 0.45),
 };
 
 // ---------- Световые пятна под лампами ----------
