@@ -7,10 +7,27 @@ import { karmaCoda } from './karma';
 const g = () => useGame.getState();
 
 // ================= ЗАДАНИЯ =================
-export const QUESTS: Record<string, { title: string; cat: string; desc: string }> = {
-  darkgrid: { title: 'Тёмная сеть', cat: 'Основное', desc: 'В Тихом Шлюзе нет энергии, хотя генератор исправен. Кто-то перенаправляет её в закрытый подземный комплекс. Решение — за вами, и у каждого решения есть цена.' },
-  relay: { title: 'Реле для Тихона', cat: 'Побочное', desc: 'Механику Тихону нужна редкая деталь — реле-стабилизатор. Достать её можно по-разному.' },
-  echo: { title: 'Эхо в стене', cat: 'Скрытое', desc: 'Слишком ровная стена. Слишком много людей о ней молчит.' },
+export type QuestMarker = { x: number; z: number; label: string; kind: string };
+export type QuestDef = { title: string; cat: string; desc: string; markers?: (q: any, f: (k: string) => any) => QuestMarker[] };
+export const QUESTS: Record<string, QuestDef> = {
+  darkgrid: {
+    title: 'Тёмная сеть', cat: 'Основное', desc: 'В Тихом Шлюзе нет энергии, хотя генератор исправен. Кто-то перенаправляет её в закрытый подземный комплекс. Решение — за вами, и у каждого решения есть цена.',
+    markers: (q, f) => {
+      const m: QuestMarker[] = [];
+      if (q?.status === 'active' && (q.stage ?? 0) >= 3) m.push({ x: 150, z: -170, label: 'Ω-3', kind: 'main' });
+      if (q?.status === 'active' && (q.stage ?? 0) < 3) m.push({ x: -2, z: -64, label: 'Тихон', kind: 'main' });
+      if (q?.status === 'done' && !f('reported')) m.push({ x: -20, z: -98, label: 'Игнат', kind: 'main' });
+      return m;
+    },
+  },
+  relay: {
+    title: 'Реле для Тихона', cat: 'Побочное', desc: 'Механику Тихону нужна редкая деталь — реле-стабилизатор. Достать её можно по-разному.',
+    markers: (q) => q?.status === 'active' ? [{ x: -85, z: -185, label: 'Склад', kind: 'side' }] : [],
+  },
+  echo: {
+    title: 'Эхо в стене', cat: 'Скрытое', desc: 'Слишком ровная стена. Слишком много людей о ней молчит.',
+    markers: (q) => q?.status === 'active' ? [{ x: -130, z: 80, label: 'Эхо', kind: 'secret' }] : [],
+  },
 };
 
 export const CODEX: Record<string, { title: string; text: string }> = {

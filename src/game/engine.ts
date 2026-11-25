@@ -13,6 +13,7 @@ import { Prop } from './entities';
 import { Combat } from './combat';
 import { AudioManager } from './audio';
 import { makeSky, Particles, skyAt, shared, mats, glowMaterial } from './gfx';
+import { QUESTS } from './content';
 import { heightAt, areasNear, surfaceAt, type Area, type Surface } from './terrain';
 import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
 import { newRecoil, addRecoil, stepRecoil, clearRecoil, breathSway } from './recoil';
@@ -1248,13 +1249,8 @@ export class Engine {
       }
     }
     const markers: any[] = [];
-    const q = G.quests;
     if (G.settings.markers) {
-      if (q.darkgrid?.status === 'active' && (q.darkgrid.stage >= 3)) markers.push({ x: 150, z: -170, label: 'Ω-3', kind: 'main' });
-      if (q.darkgrid?.status === 'active' && q.darkgrid.stage < 3) markers.push({ x: -2, z: -64, label: 'Тихон', kind: 'main' });
-      if (q.relay?.status === 'active') markers.push({ x: -85, z: -185, label: 'Склад', kind: 'side' });
-      if (q.echo?.status === 'active') markers.push({ x: -130, z: 80, label: 'Эхо', kind: 'secret' });
-      if (q.darkgrid?.status === 'done' && !G.flag('reported')) markers.push({ x: -20, z: -98, label: 'Игнат', kind: 'main' });
+      for (const [id, def] of Object.entries(QUESTS)) if ((def as any).markers) markers.push(...(def as any).markers(G.quests[id], (k: string) => G.flag(k)));
     }
     const enemies: { x: number; z: number }[] = [];
     if (G.hasPerk('observer') || this.threat > 0) for (const a of ctx.actors as Set<Actor>) if (!a.dead && a.faction === 'hostile' && a.curP.distanceTo(this.curP) < 60 && (G.hasPerk('observer') || a.state === 'combat')) enemies.push({ x: a.curP.x, z: a.curP.z });
