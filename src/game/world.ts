@@ -359,10 +359,12 @@ export class Chunk {
   setLOD(level: number) {
     if (this.lod === level) return; this.lod = level;
     const far = level >= 2, mid = level === 1;
-    for (const im of this.foliage) im.visible = !far;
+    // foliage/окна — только вблизи; на среднем LOD уже прячем траву и деколи
+    for (const im of this.foliage) im.visible = !far && !mid;
     for (const im of this.winMeshes) im.visible = !far;
-    for (const d of this.decals) d.visible = !far;
-    for (const t of this.treeGroups) t.visible = !far;
+    for (const d of this.decals) d.visible = !far && !mid;
+    for (const t of this.treeGroups) t.visible = !far; // деревья видны на mid, но без теней
+    // тени — только в радиусе 1 чанка; остальное — дешёвые приёмы
     this.group.traverse((o: any) => { if (o.isMesh && o !== this.terrainMesh) { const sh = !far && !mid; if (o.castShadow !== sh) o.castShadow = sh; } });
   }
 
@@ -688,7 +690,7 @@ export class ChunkManager {
       const d = Math.max(Math.abs(c.cx - pcx), Math.abs(c.cz - pcz));
       if (d > this.R + 1) { c.dispose(); this.chunks.delete(k); }
       else if (d > this.RP + 1 && c.phys) c.disablePhysics();
-      else { const lvl = d <= 2 ? 0 : d <= 4 ? 1 : 2; c.setLOD(lvl); }
+      else { const lvl = d <= 1 ? 0 : d <= 2 ? 1 : 2; c.setLOD(lvl); }
     }
     this.updateLandmarks(px, pz);
   }

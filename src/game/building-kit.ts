@@ -38,25 +38,23 @@ export function balcony(w: number, d: number): THREE.Group {
 }
 
 
-// Потёк ржавчины под окном / трубой — тонкая тёмная полоса на фасаде
 export function rustStreak(h: number): THREE.Mesh {
-  return new THREE.Mesh(new THREE.PlaneGeometry(0.18, h), new THREE.MeshBasicMaterial({ color: 0x4a2a14, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.18, h), new THREE.MeshBasicMaterial({ color: 0x4a2a14, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
+  m.castShadow = false; return m;
 }
-// Трещина — ломаная линия из 2 сегментов
 export function crackDecal(): THREE.Group {
   const g = new THREE.Group();
   const m = new THREE.MeshStandardMaterial({ color: 0x1a1a12, roughness: 1 });
-  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.9, 0.01), m).translateY(0.35));
-  const seg2 = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.7, 0.01), m); seg2.position.set(0.08, -0.35, 0); seg2.rotation.z = 0.45; g.add(seg2);
+  const a = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.9, 0.01), m); a.translateY(0.35); a.castShadow = false; g.add(a);
+  const seg2 = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.7, 0.01), m); seg2.position.set(0.08, -0.35, 0); seg2.rotation.z = 0.45; seg2.castShadow = false; g.add(seg2);
   return g;
 }
-// Осколки стекла у разбитого окна
 export function glassShards(): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0x88a0b0, roughness: 0.08, metalness: 0.4, transparent: true, opacity: 0.55 });
-  for (let i = 0; i < 5; i++) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x88a0b0, roughness: 0.18, metalness: 0.3, transparent: true, opacity: 0.5 });
+  for (let i = 0; i < 3; i++) {
     const shard = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.09, 0.04, 0), new THREE.Vector3(0.03, 0.11, 0)]), mat);
-    shard.position.set((Math.random() - 0.5) * 0.6, 0.01, (Math.random() - 0.5) * 0.6); shard.rotation.y = Math.random() * 6.28; g.add(shard);
+    shard.castShadow = false; shard.position.set((Math.random() - 0.5) * 0.5, 0.01, (Math.random() - 0.5) * 0.5); shard.rotation.y = Math.random() * 6.28; g.add(shard);
   }
   return g;
 }

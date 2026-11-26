@@ -63,32 +63,32 @@ export function makeTerminal(): THREE.Group {
   return g;
 }
 
-// Деревья примитивами: сосна, берёза, куст
+// Деревья примитивами — LOD0: низкополи, без теней (тени — главный пожиратель FPS)
 export function makeTree(kind: 'pine' | 'birch' | 'bush', scale = 1): THREE.Group {
   const g = new THREE.Group();
   if (kind === 'pine') {
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * scale, 0.12 * scale, 3.2 * scale, 7), mats.wood);
-    trunk.position.y = 1.6 * scale; trunk.castShadow = true; g.add(trunk);
-    for (let i = 0; i < 3; i++) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry((0.9 - i * 0.18) * scale, 1.1 * scale, 8), new THREE.MeshStandardMaterial({ color: 0x2f4a2e, roughness: 0.95 }));
-      cone.position.y = (1.8 + i * 0.65) * scale; g.add(cone);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * scale, 0.11 * scale, 3.0 * scale, 6), mats.wood);
+    trunk.position.y = 1.5 * scale; g.add(trunk);
+    // 2 конуса вместо 3, 6 граней вместо 8
+    for (let i = 0; i < 2; i++) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry((0.85 - i * 0.18) * scale, 1.05 * scale, 6), new THREE.MeshStandardMaterial({ color: 0x2f4a2e, roughness: 0.95 }));
+      cone.position.y = (1.7 + i * 0.7) * scale; g.add(cone);
     }
   } else if (kind === 'birch') {
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * scale, 0.09 * scale, 3.0 * scale, 7), new THREE.MeshStandardMaterial({ color: 0xe8e6d8, roughness: 0.9 }));
-    trunk.position.y = 1.5 * scale; g.add(trunk);
-    // пятна коры
-    for (let i = 0; i < 4; i++) g.add(box(mats.black, 0.015, 0.12, 0.07, 0, 0.7 + i * 0.55, 0.04));
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.85 * scale, 8, 6), new THREE.MeshStandardMaterial({ color: 0x5a7a3a, roughness: 1 }));
-    crown.position.y = 3.1 * scale; g.add(crown);
-    const crown2 = new THREE.Mesh(new THREE.SphereGeometry(0.55 * scale, 7, 5), new THREE.MeshStandardMaterial({ color: 0x6b8a4a, roughness: 1 }));
-    crown2.position.set(0.35 * scale, 2.8 * scale, 0.2 * scale); g.add(crown2);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * scale, 0.09 * scale, 2.8 * scale, 6), new THREE.MeshStandardMaterial({ color: 0xe8e6d8, roughness: 0.9 }));
+    trunk.position.y = 1.4 * scale; g.add(trunk);
+    for (let i = 0; i < 2; i++) g.add(box(mats.black, 0.015, 0.1, 0.06, 0, 0.8 + i * 0.7, 0.04));
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.82 * scale, 7, 5), new THREE.MeshStandardMaterial({ color: 0x5a7a3a, roughness: 1 }));
+    crown.position.y = 2.9 * scale; g.add(crown);
   } else {
     const s = 0.7 * scale;
-    for (let i = 0; i < 3; i++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.5 * s, 6, 5), new THREE.MeshStandardMaterial({ color: 0x4a6a3a, roughness: 1 }));
-      b.position.set((Math.random() - 0.5) * 0.5 * s, 0.4 * s + i * 0.25 * s, (Math.random() - 0.5) * 0.5 * s); b.scale.set(1 + Math.random() * 0.4, 0.7, 1); g.add(b);
+    for (let i = 0; i < 2; i++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.5 * s, 5, 4), new THREE.MeshStandardMaterial({ color: 0x4a6a3a, roughness: 1 }));
+      b.position.set((Math.random() - 0.5) * 0.45 * s, 0.35 * s + i * 0.3 * s, (Math.random() - 0.5) * 0.45 * s); b.scale.set(1 + Math.random() * 0.3, 0.7, 1); g.add(b);
     }
   }
+  // не отбрасывают тень — экономит десятки теневых карт
+  g.traverse((o: any) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
   return g;
 }
 
