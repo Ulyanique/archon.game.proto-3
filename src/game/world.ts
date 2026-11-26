@@ -10,6 +10,7 @@ import { annexesFor, acUnit, drainPipe, canopy, balcony } from './building-kit';
 import { furnishFor } from './interior-kit';
 import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
 import { makeWreck, makeMailbox, makeSatDish } from './vehicle-kit';
+import { makeRuts, makeOilStain, makeTirePile } from './road-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -189,7 +190,6 @@ export class Chunk {
   areaOf(b: BuildingSpec): Area | undefined { return this.areas.find((a) => a.buildings.includes(b)); }
 
   buildPaths() {
-    // грунтовые тропинки между зданиями Тихого Шлюза — не плоская заливка, а протоптанная земля
     if (!this.areas.some(a => a.id === 'tihiy_shlyuz')) return;
     const center = { x: 0, z: -85 };
     for (const b of this.spec.buildings) {
@@ -198,14 +198,18 @@ export class Chunk {
       const mx = (b.x + center.x) / 2, mz = (b.z + center.z) / 2;
       const my = (y + y2) / 2;
       const len = Math.hypot(b.x - center.x, b.z - center.z);
-      const path = box(mats.wood, len, 0.02, 1.4, mx - this.cx * CHUNK, my + 0.04, mz - this.cz * CHUNK);
-      path.rotation.y = Math.atan2(b.x - center.x, b.z - center.z);
-      path.material = new THREE.MeshStandardMaterial({ color: 0x5a4a38, roughness: 1 });
-      this.group.add(path);
-      // лужи после дождя
+      const ruts = makeRuts(len, 1.55);
+      ruts.position.set(mx - this.cx * CHUNK, my + 0.03, mz - this.cz * CHUNK);
+      ruts.rotation.y = Math.atan2(b.x - center.x, b.z - center.z);
+      this.group.add(ruts);
       if (hash2(b.x * 3, b.z * 7, 22) > 0.7) {
         const pud = new THREE.Mesh(new THREE.CircleGeometry(0.7 + Math.random(), 8), new THREE.MeshStandardMaterial({ color: 0x2a3a4a, roughness: 0.2, metalness: 0.1 }));
         pud.rotation.x = -Math.PI / 2; pud.position.set(mx - this.cx * CHUNK, my + 0.06, mz - this.cz * CHUNK); this.group.add(pud);
+      }
+      // масляные пятна у техники + кучи шин у мастерской
+      if (b.kind === 'workshop' && hash2(b.x, b.z, 99) > 0.2) {
+        const oil = makeOilStain(0.9); oil.position.set(b.x + 2 - this.cx * CHUNK, y + 0.04, b.z - 2 - this.cz * CHUNK); this.group.add(oil);
+        const tires = makeTirePile(); tires.position.set(b.x - 3 - this.cx * CHUNK, y + 0.02, b.z + 1 - this.cz * CHUNK); this.group.add(tires);
       }
     }
   }
