@@ -56,7 +56,7 @@ function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
   return out;
 }
 
-const PALETTE = { dust: new THREE.Color(0x6e6c5e), dark: new THREE.Color(0x3b403c), moss: new THREE.Color(0x4a5a40), rust: new THREE.Color(0x70503a), plate: new THREE.Color(0x82847e) };
+const PALETTE = { dust: new THREE.Color(0x7a7868), dark: new THREE.Color(0x2e3330), moss: new THREE.Color(0x3d5a35), rust: new THREE.Color(0x8a5a38), plate: new THREE.Color(0x8a8d85) };
 const _c = new THREE.Color();
 
 export class Chunk {
@@ -94,9 +94,9 @@ export class Chunk {
       const wx = this.cx * CHUNK + i * step, wz = this.cz * CHUNK + j * step;
       const slope = 1 - 1 / l;
       const nv = noise2(wx * 0.02, wz * 0.02) * 0.5 + 0.5;
-      _c.copy(PALETTE.dust).lerp(PALETTE.moss, smoothstep(0.35, 0.75, nv) * 0.8 * (1 - smoothstep(10, 40, h)));
-      _c.lerp(PALETTE.dark, smoothstep(0.1, 0.4, slope));
-      _c.lerp(PALETTE.rust, smoothstep(0.55, 0.8, fbm(wx * 0.011 + 3, wz * 0.011, 2) * 0.5 + 0.5) * 0.35);
+      _c.copy(PALETTE.dust).lerp(PALETTE.moss, smoothstep(0.32, 0.68, nv) * 0.92 * (1 - smoothstep(8, 38, h)));
+      _c.lerp(PALETTE.dark, smoothstep(0.08, 0.32, slope));
+      _c.lerp(PALETTE.rust, smoothstep(0.48, 0.78, fbm(wx * 0.011 + 3, wz * 0.011, 2) * 0.5 + 0.5) * 0.42);
       for (const a of nearAreas) {
         const d = Math.hypot(wx - a.x, wz - a.z);
         const w = 1 - smoothstep(a.flat * 0.85, a.flat * 1.15, d);
@@ -386,9 +386,25 @@ export class Chunk {
       this.group.add(im);
       this.winMeshes.push(im);
     };
+    // глубина: тёмная ниша за стеклом (утоплено на 8см)
+    const mkBack = (list: WindowSpec[], mat: THREE.Material) => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(geo.winPlane, mat, list.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      list.forEach((w, i) => {
+        e.set(0, w.ry, 0); q.setFromEuler(e);
+        const ax = Math.sin(w.ry) * 0.08, az = Math.cos(w.ry) * 0.08;
+        m4.compose(new THREE.Vector3(w.x - ax - this.cx * CHUNK, w.y, w.z - az - this.cz * CHUNK), q, one);
+        im.setMatrixAt(i, m4);
+      });
+      im.castShadow = false; im.receiveShadow = false; im.frustumCulled = false;
+      this.group.add(im); this.winMeshes.push(im);
+    };
+    const winBackDark = new THREE.MeshBasicMaterial({ color: 0x0a0e14, side: THREE.DoubleSide });
+    const winBackLit = new THREE.MeshStandardMaterial({ color: 0x5a3a14, emissive: 0xffb640, emissiveIntensity: 0.55 });
+    mkBack(this.winDark, winBackDark); mkBack(this.winLit, winBackLit);
     mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.08, 0.04 + w.shade * 0.015));
     mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.09, 0.95, 0.52 + w.shade * 0.08));
-    // рамы — тёмный бортик вокруг каждого окна (depth)
     if (this.winFrames.length) {
       const frameGeo = new THREE.PlaneGeometry(1.08, 1.28);
       const fm = new THREE.InstancedMesh(frameGeo, winFrameMat, this.winFrames.length);
