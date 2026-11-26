@@ -21,8 +21,8 @@ export interface TerminalSpec { id: string; x: number; z: number; ry: number; co
 export interface PropSpec { id: string; kind: 'crate' | 'crateHeavy' | 'barrel' | 'barrelExp' | 'beam'; x: number; z: number; y?: number; ry: number }
 export interface EnemySpec { id: string; type: 'drone' | 'raider' | 'heavy' | 'turret'; x: number; z: number; y?: number; patrol: number }
 export interface ExtraSpec {
-  id: string; kind: 'generator' | 'bed' | 'medstation' | 'vending' | 'workbench' | 'radio' | 'sign' | 'breaker' | 'table' | 'counter' | 'lamp' | 'crateStatic' | 'antenna' | 'laundry' | 'cable' | 'fence' | 'trash' | 'bench' | 'shelf';
-  x: number; z: number; ry: number; text?: string; sx?: number; sy?: number; sz?: number;
+  id: string; kind: 'generator' | 'bed' | 'medstation' | 'vending' | 'workbench' | 'radio' | 'sign' | 'breaker' | 'table' | 'counter' | 'lamp' | 'crateStatic' | 'antenna' | 'laundry' | 'cable' | 'fence' | 'trash' | 'bench' | 'shelf' | 'wreck' | 'mailbox' | 'satdish';
+  x: number; z: number; ry: number; text?: string; sx?: number; sy?: number; sz?: number; wreck?: 'van' | 'truck' | 'car';
 }
 export interface Area {
   id: string; name: string; kind: 'settlement' | 'bunker' | 'ruin' | 'vault'; x: number; z: number; y: number;
@@ -123,6 +123,12 @@ function buildStart() {
     { id: 'trash_1', kind: 'trash', x: -8, z: -95, ry: 0.5 } as any,
     { id: 'trash_2', kind: 'trash', x: 18, z: -82, ry: 1.0 } as any,
     { id: 'trash_3', kind: 'trash', x: -14, z: -60, ry: 0.2 } as any,
+    // брошенная техника — storytelling, остовы из примитивов
+    { id: 'wreck_van', kind: 'wreck', x: -14, z: -115, ry: 0.4, wreck: 'van' } as any,
+    { id: 'wreck_truck', kind: 'wreck', x: 18, z: -118, ry: -0.6, wreck: 'truck' } as any,
+    { id: 'wreck_car', kind: 'wreck', x: 6, z: -48, ry: 1.9, wreck: 'car' } as any,
+    { id: 'mail_1', kind: 'mailbox', x: -25, z: -71, ry: 0.2 } as any,
+    { id: 'dish_1', kind: 'satdish', x: -28, z: -64, ry: 0 } as any,
   );
   s.terminals.push(
     { id: 'term_journal', x: -20.4, z: -73.2, ry: Math.PI, content: 'journal' },

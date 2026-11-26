@@ -9,12 +9,11 @@ import type { BuildingSpec, Side } from './terrain';
 
 export interface WindowSpec {
   x: number; y: number; z: number;
-  /** Поворот вокруг Y для плоскости (PlaneGeometry смотрит в +Z). */
   ry: number;
-  /** Горит ли окно тёплым светом (только если поселение с электричеством). */
   lit: boolean;
-  /** Вариация затемнения тёмного окна 0.55..1.45 — чтобы фасад не был одинаковым. */
   shade: number;
+  /** Заколочено досками / разбито — отдельный проход рендера */
+  broken?: boolean;
 }
 
 const SIDES: Side[] = ['px', 'nx', 'pz', 'nz'];
@@ -48,8 +47,9 @@ export function windowPlacements(b: BuildingSpec, baseY = 0, litAllowed = true):
         const wx = b.x + nx * (offWall + 0.03) + (alongX ? o : 0);
         const wz = b.z + nz * (offWall + 0.03) + (alongX ? 0 : o);
         const lit = litAllowed && hash2(Math.round(b.x + o * 11), Math.round(b.z - oyv * 5), 77) < LIT_RATIO;
+        const broken = !lit && hash2(Math.round(b.x * 7 + o * 13), Math.round(b.z * 5 + oyv * 11), 13) < 0.12;
         out.push({
-          x: wx, y: baseY + oyv, z: wz, ry, lit,
+          x: wx, y: baseY + oyv, z: wz, ry, lit, broken,
           shade: 0.55 + hash2(Math.round(o * 31), Math.round(oyv * 17), 55) * 0.9,
         });
       }

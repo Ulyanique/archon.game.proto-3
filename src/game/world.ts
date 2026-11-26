@@ -9,6 +9,7 @@ import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame,
 import { annexesFor, acUnit, drainPipe, canopy, balcony } from './building-kit';
 import { furnishFor } from './interior-kit';
 import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
+import { makeWreck, makeMailbox, makeSatDish } from './vehicle-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -222,7 +223,26 @@ export class Chunk {
       floor.castShadow = false; this.group.add(floor);
       // окна: фасад без проёмов читается как картон — расчёт чистый, крепление инстансами
       const bArea = this.areaOf(b);
-      for (const w of windowPlacements(b, y, bArea?.powered ?? true)) (w.lit ? this.winLit : this.winDark).push(w);
+      for (const w of windowPlacements(b, y, bArea?.powered ?? true)) {
+        (w.lit ? this.winLit : this.winDark).push(w);
+        if (w.broken) {
+          // заколоченные окна — две доски крест-накрест
+          const br = new THREE.Group();
+          br.position.set(w.x - this.cx * CHUNK, w.y, w.z - this.cz * CHUNK); br.rotation.y = w.ry;
+          br.add(box(mats.wood, 0.88, 0.08, 0.02, 0, 0.18, 0.04));
+          br.add(box(mats.wood, 0.88, 0.08, 0.02, 0, -0.18, 0.04));
+          const d1 = box(mats.wood, 0.07, 1.08, 0.02, 0, 0, 0.04); d1.rotation.z = 0.35; br.add(d1);
+          const d2 = box(mats.wood, 0.07, 1.08, 0.02, 0, 0, 0.04); d2.rotation.z = -0.35; br.add(d2);
+          this.group.add(br);
+        }
+      }
+      // домовая табличка ГОСТ возле входа
+      for (const g of b.gaps) if (g.w >= 2.4) {
+        let gx = b.x, gz = b.z; if (g.side === 'px') { gx = b.x + b.w / 2 + 0.06; gz = b.z + g.off; } else if (g.side === 'nx') { gx = b.x - b.w / 2 - 0.06; gz = b.z + g.off; } else if (g.side === 'pz') { gz = b.z + b.d / 2 + 0.06; gx = b.x + g.off; } else { gz = b.z - b.d / 2 - 0.06; gx = b.x + g.off; }
+        const plate = box(mats.amber, 0.42, 0.28, 0.02, gx - this.cx * CHUNK, y + 1.35, gz - this.cz * CHUNK); plate.rotation.y = g.side === 'px' ? Math.PI / 2 : g.side === 'nx' ? -Math.PI / 2 : g.side === 'pz' ? 0 : Math.PI; this.group.add(plate);
+        const num = box(mats.metal, 0.12, 0.12, 0.02, gx - this.cx * CHUNK, y + 1.35, gz - this.cz * CHUNK); num.rotation.y = plate.rotation.y; // номер дома-обманка
+        this.group.add(num);
+      }
       // потолочная лампа — теперь из примитивов
       if (b.kind !== 'ruin') {
         const area = bArea;
@@ -562,6 +582,16 @@ export class Chunk {
         for (let i = 0; i < 4; i++) g.add(box(new THREE.MeshStandardMaterial({ color: cloths[i], roughness: 0.95 }), 0.45, 0.32, 0.02, -0.9 + i * 0.6, 1.15, 0));
         add(); break;
       }
+      case 'wreck': {
+        const kind = (e as any).wreck ?? 'car';
+        const w = makeWreck(kind); w.position.set(0, 0.25, 0); g.add(w); add();
+        this.staticBox(body, e.x, y + 0.7, e.z, 2.0, 0.7, 1.0, e.ry);
+        // лут в багажнике
+        this.addInter({ id: e.id, kind: 'container', pos: () => pos(0.8), radius: 1.6, label: () => 'Обыскать остов', use: () => { if (!ctx.ws.containers[e.id]) ctx.ws.containers[e.id] = { items: [{ id: 'scrap_metal', qty: 3 + Math.floor(Math.random() * 5) }, { id: 'wire', qty: 2 }], unlocked: true }; ctx.engine.openContainer(e.id, 'Остов', 0); } });
+        break;
+      }
+      case 'mailbox': { const m = makeMailbox(); g.add(m); add(); this.staticBox(body, e.x, y + 0.55, e.z, 0.16, 0.55, 0.09, e.ry); break; }
+      case 'satdish': { const s = makeSatDish(); g.add(s); s.position.y = 1.2; add(); break; }
       case 'cable': {
         g.add(box(mats.black, (e.sx ?? 4), 0.06, 0.06, 0, 3.2, 0)); add(); break;
       }
