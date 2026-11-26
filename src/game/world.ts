@@ -12,6 +12,7 @@ import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
 import { makeWreck, makeMailbox, makeSatDish } from './vehicle-kit';
 import { makeRuts, makeOilStain, makeTirePile } from './road-kit';
 import { makeCable, makeLitterCluster } from './cable-kit';
+import { makeShopSign, makeGraffiti } from './decal-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -261,12 +262,16 @@ export class Chunk {
           shards.position.set(sx - this.cx * CHUNK, y + 0.02, sz - this.cz * CHUNK); this.group.add(shards); this.decals.push(shards);
         }
       }
-      // домовая табличка ГОСТ возле входа
+      // домовая табличка ГОСТ возле входа + вывеска по типу здания
       for (const g of b.gaps) if (g.w >= 2.4) {
         let gx = b.x, gz = b.z; if (g.side === 'px') { gx = b.x + b.w / 2 + 0.06; gz = b.z + g.off; } else if (g.side === 'nx') { gx = b.x - b.w / 2 - 0.06; gz = b.z + g.off; } else if (g.side === 'pz') { gz = b.z + b.d / 2 + 0.06; gx = b.x + g.off; } else { gz = b.z - b.d / 2 - 0.06; gx = b.x + g.off; }
-        const plate = box(mats.amber, 0.42, 0.28, 0.02, gx - this.cx * CHUNK, y + 1.35, gz - this.cz * CHUNK); plate.rotation.y = g.side === 'px' ? Math.PI / 2 : g.side === 'nx' ? -Math.PI / 2 : g.side === 'pz' ? 0 : Math.PI; this.group.add(plate);
-        const num = box(mats.metal, 0.12, 0.12, 0.02, gx - this.cx * CHUNK, y + 1.35, gz - this.cz * CHUNK); num.rotation.y = plate.rotation.y; // номер дома-обманка
-        this.group.add(num);
+        const plate = box(mats.amber, 0.42, 0.28, 0.02, gx - this.cx * CHUNK, y + 1.35, gz - this.cz * CHUNK); plate.rotation.y = g.side === 'px' ? Math.PI / 2 : g.side === 'nx' ? -Math.PI / 2 : g.side === 'pz' ? 0 : Math.PI; this.group.add(plate); this.decals.push(plate);
+        const sign = makeShopSign(b.kind); sign.position.set(gx - this.cx * CHUNK, y + b.h - 0.35, gz - this.cz * CHUNK); sign.rotation.y = plate.rotation.y; this.group.add(sign); this.decals.push(sign as any);
+      }
+      // граффити — 40% зданий, на боковой стене
+      if (hash2(b.x * 7, b.z * 11, 77) > 0.6 && b.kind !== 'ruin' && b.kind !== 'bunker') {
+        const graff = makeGraffiti(1.4 + hash2(b.x, b.z, 91) * 0.8, 0.85, hash2(b.x * 3, b.z * 5, 13) * 100);
+        graff.position.set(b.x - b.w / 2 - 0.22 - this.cx * CHUNK, y + 1.2, b.z - this.cz * CHUNK); graff.rotation.y = -Math.PI / 2; this.group.add(graff); this.decals.push(graff);
       }
       // потолочная лампа — теперь из примитивов
       if (b.kind !== 'ruin') {
