@@ -32,7 +32,7 @@ export interface Area {
   buildings: BuildingSpec[]; npcs: NpcSpec[]; lamps: { x: number; z: number }[]; containers: ContainerSpec[];
   terminals: TerminalSpec[]; props: PropSpec[]; enemies: EnemySpec[]; extras: ExtraSpec[];
 }
-export interface DecorSpec { t: 'rock' | 'pylon' | 'pod' | 'slab' | 'pipe' | 'tree' | 'bush'; x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; solid: boolean }
+export interface DecorSpec { t: 'rock' | 'pylon' | 'pod' | 'slab' | 'pipe' | 'tree' | 'bush' | 'debris'; x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; solid: boolean }
 export interface ChunkSpec {
   cx: number; cz: number; decor: DecorSpec[]; props: PropSpec[]; enemies: EnemySpec[]; containers: ContainerSpec[];
   terminals: TerminalSpec[]; extras: ExtraSpec[]; buildings: BuildingSpec[]; npcs: NpcSpec[]; lamps: { x: number; z: number }[];
@@ -319,6 +319,12 @@ export function chunkSpec(cx: number, cz: number): ChunkSpec {
     if (nearArea(x, z, 6) && rng() < 0.65) continue;
     const t: DecorSpec['t'] = rng() < 0.5 ? 'tree' : 'bush';
     spec.decor.push({ t, x, y: heightAt(x, z), z, sx: s, sy: s, sz: s, ry: rng() * 6.28, solid: t === 'tree' });
+  }
+  // мелкий щебень/неровный мир — 10-14 мелких камней, всегда без физики и теней
+  for (let k = 0; k < 10 + Math.floor(rng() * 5); k++) {
+    const x = x0 + rng() * CHUNK, z = z0 + rng() * CHUNK;
+    const s = 0.18 + rng() * 0.28;
+    spec.decor.push({ t: 'debris', x, y: heightAt(x, z) + 0.02, z, sx: s, sy: s * 0.6, sz: s, ry: rng() * 6.28, solid: false });
   }
   if (rng() < 0.14) {
     const { x, z } = R();

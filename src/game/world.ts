@@ -165,7 +165,7 @@ export class Chunk {
       im.castShadow = shadow; im.receiveShadow = true; im.frustumCulled = true;
       this.group.add(im);
     };
-    mk('rock', geo.ico, mats.concreteDark); mk('pylon', geo.box, mats.metal); mk('slab', geo.box, mats.concrete); mk('pipe', geo.box, mats.rust);
+    mk('rock', geo.ico, mats.concreteDark); mk('pylon', geo.box, mats.metal); mk('slab', geo.box, mats.concrete); mk('pipe', geo.box, mats.rust); mk('debris', geo.ico, mats.concreteDark, false);
     // деревья/кусты — отдельные группы (не инстансы, чтобы была крона)
     if (by['tree']?.length || by['bush']?.length) {
       for (const d of [...(by['tree'] ?? []), ...(by['bush'] ?? [])]) {
