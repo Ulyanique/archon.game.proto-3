@@ -11,6 +11,7 @@ import { furnishFor } from './interior-kit';
 import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
 import { makeWreck, makeMailbox, makeSatDish } from './vehicle-kit';
 import { makeRuts, makeOilStain, makeTirePile } from './road-kit';
+import { makeCable, makeLitterCluster } from './cable-kit';
 import { Actor } from './actor';
 import { useGame } from './store';
 import { RADIO_LINES } from './content';
@@ -70,6 +71,7 @@ export class Chunk {
     this.group.position.set(cx * CHUNK, 0, cz * CHUNK);
     this.buildTerrain();
     this.buildPaths();
+    this.buildCables();
     this.buildDecor();
     this.buildBuildings();
     ctx.scene.add(this.group);
@@ -206,11 +208,27 @@ export class Chunk {
         const pud = new THREE.Mesh(new THREE.CircleGeometry(0.7 + Math.random(), 8), new THREE.MeshStandardMaterial({ color: 0x2a3a4a, roughness: 0.2, metalness: 0.1 }));
         pud.rotation.x = -Math.PI / 2; pud.position.set(mx - this.cx * CHUNK, my + 0.06, mz - this.cz * CHUNK); this.group.add(pud);
       }
-      // масляные пятна у техники + кучи шин у мастерской
       if (b.kind === 'workshop' && hash2(b.x, b.z, 99) > 0.2) {
         const oil = makeOilStain(0.9); oil.position.set(b.x + 2 - this.cx * CHUNK, y + 0.04, b.z - 2 - this.cz * CHUNK); this.group.add(oil);
         const tires = makeTirePile(); tires.position.set(b.x - 3 - this.cx * CHUNK, y + 0.02, b.z + 1 - this.cz * CHUNK); this.group.add(tires);
       }
+      // мелкий мусор вдоль троп — разброс бутылок/тряпок
+      if (hash2(b.x * 11, b.z * 13, 77) > 0.55) {
+        const litter = makeLitterCluster(); litter.position.set(mx + (Math.random() - 0.5) * 1.2 - this.cx * CHUNK, my + 0.03, mz + (Math.random() - 0.5) * 1.0 - this.cz * CHUNK); this.group.add(litter); this.decals.push(litter as any);
+      }
+    }
+  }
+
+  buildCables() {
+    if (!this.areas.some(a => a.id === 'tihiy_shlyuz')) return;
+    // Провода от генератора к Мастерской и Лапке — провис 0.8м, без физики
+    const pts: [number, number, number][] = [[0, -92, 3.2], [1, -62, 3.4], [22, -102, 3.2], [-21, -99, 3.2]];
+    for (let i = 1; i < pts.length; i++) {
+      const [x1, z1, h1] = pts[i - 1], [x2, z2, h2] = pts[i];
+      const y1 = heightAt(x1, z1) + h1, y2 = heightAt(x2, z2) + h2;
+      const cab = makeCable(new THREE.Vector3(x1, y1, z1), new THREE.Vector3(x2, y2, z2), 0.9);
+      cab.position.set(-this.cx * CHUNK, 0, -this.cz * CHUNK);
+      this.group.add(cab); this.decals.push(cab as any);
     }
   }
 
