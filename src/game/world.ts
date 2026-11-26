@@ -299,18 +299,20 @@ export class Chunk {
           can.rotation.y = ry; this.group.add(can);
         }
       }
-      // кондиционеры, трубы, балкон — редкие, но оживляют фасад
       const hb = (b as any).h as number;
-      if (hash2(b.x * 3, b.z * 7, 11) > 0.75 && b.kind === 'house') {
-        const ac = acUnit(); ac.position.set(b.x + b.w / 2 + 0.2 - this.cx * CHUNK, y + hb * 0.65, b.z - this.cz * CHUNK); ac.rotation.y = Math.PI / 2; this.group.add(ac);
-        const streak = rustStreak(1.1); streak.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.3, b.z + 0.3 - this.cz * CHUNK); streak.rotation.y = Math.PI / 2; this.group.add(streak); this.decals.push(streak);
+      if (hash2(b.x * 3, b.z * 7, 11) > 0.42) {
+        const ac = acUnit(); ac.position.set(b.x + b.w / 2 + 0.2 - this.cx * CHUNK, y + hb * 0.62, b.z + (hash2(b.x, b.z, 19) - 0.5) * b.d * 0.6 - this.cz * CHUNK); ac.rotation.y = Math.PI / 2; this.group.add(ac); this.decals.push(ac);
+        const streak = rustStreak(1.1); streak.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.28, b.z - this.cz * CHUNK); streak.rotation.y = Math.PI / 2; this.group.add(streak); this.decals.push(streak);
       }
-      if (hash2(b.x * 5, b.z * 9, 13) > 0.65) {
+      if (hash2(b.x * 5, b.z * 9, 13) > 0.38) {
         const dp = drainPipe(hb); dp.position.set(b.x - b.w / 2 + 0.22 - this.cx * CHUNK, y + hb / 2, b.z + b.d / 2 + 0.18 - this.cz * CHUNK); this.group.add(dp);
-        const streak = rustStreak(hb * 0.7); streak.position.set(b.x - b.w / 2 + 0.26 - this.cx * CHUNK, y + hb * 0.35, b.z + b.d / 2 + 0.22 - this.cz * CHUNK); this.group.add(streak); this.decals.push(streak);
+        const streak = rustStreak(hb * 0.7); streak.position.set(b.x - b.w / 2 + 0.26 - this.cx * CHUNK, y + hb * 0.32, b.z + b.d / 2 + 0.22 - this.cz * CHUNK); this.group.add(streak); this.decals.push(streak);
+        // вторая труба на длинных стенах
+        if (b.w > 11) { const dp2 = drainPipe(hb * 0.92); dp2.position.set(b.x + b.w / 2 - 0.22 - this.cx * CHUNK, y + hb * 0.48, b.z - b.d / 2 - 0.18 - this.cz * CHUNK); this.group.add(dp2); }
       }
-      if (b.kind === 'house' && hash2(b.x, b.z, 17) > 0.82) {
-        const bal = balcony(2.2, 0.9); bal.position.set(b.x - this.cx * CHUNK, y + hb * 0.45, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal);
+      if (hash2(b.x, b.z, 17) > 0.52) {
+        const side = hash2(b.x * 3, b.z * 7, 31) > 0.5 ? -1 : 1;
+        const bal = balcony(1.8 + hash2(b.x, b.z, 23) * 0.9, 0.85); bal.position.set(b.x + side * (b.w * 0.15) - this.cx * CHUNK, y + hb * 0.48, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal); this.decals.push(bal as any);
       }
       if (hash2(b.x * 7, b.z * 11, 91) > 0.72 && b.kind !== 'ruin') {
         const cr = crackDecal(); cr.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.55, b.z - this.cz * CHUNK); cr.rotation.y = Math.PI / 2; this.group.add(cr); this.decals.push(cr);
