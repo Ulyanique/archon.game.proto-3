@@ -6,7 +6,7 @@ import { mats, geo, box, buildLandmark, glowMaterial } from './gfx';
 import { windowPlacements, type WindowSpec } from './facade';
 import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame, makeTrashPile } from './prefabs';
-import { annexesFor, acUnit, drainPipe, canopy, balcony } from './building-kit';
+import { annexesFor, acUnit, drainPipe, canopy, balcony, rustStreak, crackDecal, glassShards } from './building-kit';
 import { furnishFor } from './interior-kit';
 import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
 import { makeWreck, makeMailbox, makeSatDish } from './vehicle-kit';
@@ -230,7 +230,6 @@ export class Chunk {
       for (const w of windowPlacements(b, y, bArea?.powered ?? true)) {
         (w.lit ? this.winLit : this.winDark).push(w);
         if (w.broken) {
-          // заколоченные окна — две доски крест-накрест
           const br = new THREE.Group();
           br.position.set(w.x - this.cx * CHUNK, w.y, w.z - this.cz * CHUNK); br.rotation.y = w.ry;
           br.add(box(mats.wood, 0.88, 0.08, 0.02, 0, 0.18, 0.04));
@@ -238,6 +237,11 @@ export class Chunk {
           const d1 = box(mats.wood, 0.07, 1.08, 0.02, 0, 0, 0.04); d1.rotation.z = 0.35; br.add(d1);
           const d2 = box(mats.wood, 0.07, 1.08, 0.02, 0, 0, 0.04); d2.rotation.z = -0.35; br.add(d2);
           this.group.add(br);
+          // осколки на земле под окном
+          const shards = glassShards();
+          const sx = w.x + (w.ry === 0 ? 0 : w.ry === Math.PI ? 0 : w.ry === Math.PI / 2 ? 0.7 : -0.7);
+          const sz = w.z + (w.ry === 0 ? 0.7 : w.ry === Math.PI ? -0.7 : 0);
+          shards.position.set(sx - this.cx * CHUNK, y + 0.02, sz - this.cz * CHUNK); this.group.add(shards);
         }
       }
       // домовая табличка ГОСТ возле входа
@@ -277,12 +281,18 @@ export class Chunk {
       const hb = (b as any).h as number;
       if (hash2(b.x * 3, b.z * 7, 11) > 0.75 && b.kind === 'house') {
         const ac = acUnit(); ac.position.set(b.x + b.w / 2 + 0.2 - this.cx * CHUNK, y + hb * 0.65, b.z - this.cz * CHUNK); ac.rotation.y = Math.PI / 2; this.group.add(ac);
+        const streak = rustStreak(1.1); streak.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.3, b.z + 0.3 - this.cz * CHUNK); streak.rotation.y = Math.PI / 2; this.group.add(streak);
       }
       if (hash2(b.x * 5, b.z * 9, 13) > 0.65) {
         const dp = drainPipe(hb); dp.position.set(b.x - b.w / 2 + 0.22 - this.cx * CHUNK, y + hb / 2, b.z + b.d / 2 + 0.18 - this.cz * CHUNK); this.group.add(dp);
+        const streak = rustStreak(hb * 0.7); streak.position.set(b.x - b.w / 2 + 0.26 - this.cx * CHUNK, y + hb * 0.35, b.z + b.d / 2 + 0.22 - this.cz * CHUNK); this.group.add(streak);
       }
       if (b.kind === 'house' && hash2(b.x, b.z, 17) > 0.82) {
         const bal = balcony(2.2, 0.9); bal.position.set(b.x - this.cx * CHUNK, y + hb * 0.45, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal);
+      }
+      // трещины на стенах — сторителлинг возраста
+      if (hash2(b.x * 7, b.z * 11, 91) > 0.72 && b.kind !== 'ruin') {
+        const cr = crackDecal(); cr.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.55, b.z - this.cz * CHUNK); cr.rotation.y = Math.PI / 2; this.group.add(cr);
       }
       // плющ на северной стене (где тень) — живой мир
       if (hash2(b.x * 11, b.z * 7, 33) > 0.72 && b.kind !== 'bunker') {

@@ -310,13 +310,14 @@ export function chunkSpec(cx: number, cz: number): ChunkSpec {
       spec.decor.push({ t: 'pod', x: px, y: heightAt(px, pz) + s * 0.3, z: pz, sx: s, sy: s * 1.4, sz: s, ry: rng() * 6, solid: false });
     }
   }
-  // деревья и кусты — живой мир, не пустыня
-  for (let k = 0; k < 6; k++) {
+  // деревья и кусты — густой лес вне поселений, реже у заборов
+  const forestN = fbm(x0 * 0.008, z0 * 0.008, 2) * 0.5 + 0.5; // 0..1 лес-биом
+  const treeCount = nearArea(x0 + 32, z0 + 32, 30) ? 6 : 6 + Math.floor(forestN * 8 + 2); // до 16 в лесу
+  for (let k = 0; k < treeCount; k++) {
     const x = x0 + rng() * CHUNK, z = z0 + rng() * CHUNK;
     const s = 0.7 + rng() * 1.2;
-    // в поселениях реже, но есть — у заборов
-    if (nearArea(x, z, 4) && rng() < 0.6) continue;
-    const t: DecorSpec['t'] = rng() < 0.45 ? 'tree' : rng() < 0.7 ? 'bush' : 'tree';
+    if (nearArea(x, z, 4) && rng() < 0.62) continue;
+    const t: DecorSpec['t'] = rng() < 0.45 ? 'tree' : rng() < 0.75 ? 'bush' : 'tree';
     spec.decor.push({ t, x, y: heightAt(x, z), z, sx: s, sy: s, sz: s, ry: rng() * 6.28, solid: t === 'tree' });
   }
   if (rng() < 0.14) {
