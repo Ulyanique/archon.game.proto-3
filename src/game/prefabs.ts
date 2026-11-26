@@ -121,15 +121,23 @@ export function makeCrateDetailed(kind: 'wood' | 'metal' = 'wood'): THREE.Group 
   return g;
 }
 
-// Мусорная куча примитивами: пакеты, бутылки, доски
+// Мусорная куча — прижата к земле, тени вкл, доски/пакеты с рандом-разбросом
 export function makeTrashPile(scale = 1): THREE.Group {
   const g = new THREE.Group();
-  const cols = [0x6a6a6a, 0x4a3a2a, 0x2a4a3a, 0x8a7a6a];
-  for (let i = 0; i < 6; i++) {
-    const m = box(new THREE.MeshStandardMaterial({ color: cols[i % 4], roughness: 1 }), 0.3 * scale, 0.12 * scale, 0.4 * scale, (Math.random() - 0.5) * 0.6, 0.08 + i * 0.06, (Math.random() - 0.5) * 0.6);
-    m.rotation.set(Math.random(), Math.random(), Math.random()); g.add(m);
+  const cols = [0x7a6a5a, 0x5a3a22, 0x3a4a3a, 0x8a7a5a, 0x4a4a4a];
+  for (let i = 0; i < 7; i++) {
+    const sx = (0.22 + Math.random() * 0.18) * scale, sy = (0.06 + Math.random() * 0.08) * scale, sz = (0.28 + Math.random() * 0.22) * scale;
+    const m = box(new THREE.MeshStandardMaterial({ color: cols[i % 5], roughness: 1 }), sx, sy, sz, (Math.random() - 0.5) * 0.55 * scale, sy / 2 + 0.01 + Math.random() * 0.08 * scale, (Math.random() - 0.5) * 0.55 * scale);
+    m.rotation.set((Math.random() - 0.5) * 0.6, Math.random() * Math.PI, (Math.random() - 0.5) * 0.6);
+    m.castShadow = true; m.receiveShadow = true; g.add(m);
   }
-  // бутылка
-  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.22, 6), new THREE.MeshStandardMaterial({ color: 0x2a5a3a, roughness: 0.4, transparent: true, opacity: 0.7 })));
+  // доска поверх
+  const plank = box(mats.wood, 0.65 * scale, 0.03 * scale, 0.12 * scale, (Math.random() - 0.5) * 0.3, 0.14 * scale, (Math.random() - 0.5) * 0.3);
+  plank.rotation.y = Math.random() * Math.PI; plank.castShadow = true; g.add(plank);
+  const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 6), new THREE.MeshStandardMaterial({ color: 0x2a6a3a, roughness: 0.35, transparent: true, opacity: 0.75 }));
+  bottle.position.set((Math.random() - 0.5) * 0.4 * scale, 0.12 * scale, (Math.random() - 0.5) * 0.4 * scale); bottle.rotation.z = Math.PI / 2 + (Math.random() - 0.5) * 0.5; bottle.castShadow = true; g.add(bottle);
+  // тёмное пятно под кучей — контактная тень
+  const ao = new THREE.Mesh(new THREE.CircleGeometry(0.55 * scale, 12), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22 }));
+  ao.rotation.x = -Math.PI / 2; ao.position.y = 0.015; g.add(ao);
   return g;
 }

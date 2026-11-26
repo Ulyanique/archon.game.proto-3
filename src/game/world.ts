@@ -21,8 +21,9 @@ import { noise2, fbm, smoothstep, hash2, mulberry32 } from './noise';
 export interface Lamp { area: string; pos: THREE.Vector3; bulb: THREE.Object3D; kind: 'post' | 'ceil'; chunk: string; glow?: THREE.Mesh }
 interface SBox { x: number; y: number; z: number; sx: number; sy: number; sz: number; mat: THREE.Material }
 
-const winDarkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.45 });
-const winLitMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+const winDarkMat = new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.08, metalness: 0.65, transparent: true, opacity: 0.92 });
+const winLitMat = new THREE.MeshStandardMaterial({ color: 0xffcc66, emissive: 0xffaa33, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.1 });
+const winFrameMat = new THREE.MeshStandardMaterial({ color: 0x1a1c1e, roughness: 0.7, metalness: 0.2 });
 const _cWin = new THREE.Color();
 const WALL_MAT: Record<string, THREE.Material> = {
   hall: mats.concrete, shop: mats.rust, workshop: mats.concreteDark, house: mats.panel, clinic: mats.green, storage: mats.metal, bunker: mats.concreteDark, ruin: mats.concrete, vault: mats.concrete,
@@ -63,7 +64,7 @@ export class Chunk {
   boxes: SBox[] = []; terrainVerts!: Float32Array; terrainIdx!: Uint32Array;
   phys: { body: RAPIER.RigidBody } | null = null;
   props: Prop[] = []; actors: Actor[] = []; doors: Door[] = []; inter: Interactable[] = []; ents: THREE.Object3D[] = []; lamps: Lamp[] = [];
-  areas: Area[]; winDark: WindowSpec[] = []; winLit: WindowSpec[] = []; winMeshes: THREE.InstancedMesh[] = [];
+  areas: Area[]; winDark: WindowSpec[] = []; winLit: WindowSpec[] = []; winFrames: WindowSpec[] = []; winMeshes: THREE.InstancedMesh[] = [];
   foliage: THREE.InstancedMesh[] = []; treeGroups: THREE.Group[] = []; decals: THREE.Object3D[] = []; terrainMesh!: THREE.Mesh; lod = 0;
   constructor(public cx: number, public cz: number) {
     this.key = cx + ',' + cz;
@@ -244,10 +245,9 @@ export class Chunk {
       this.boxes.push(...boxes);
       const floor = box(mats.concreteDark, b.w - 0.2, 0.04, b.d - 0.2, b.x - this.cx * CHUNK, y + 0.03, b.z - this.cz * CHUNK);
       floor.castShadow = false; this.group.add(floor);
-      // окна: фасад без проёмов читается как картон — расчёт чистый, крепление инстансами
       const bArea = this.areaOf(b);
       for (const w of windowPlacements(b, y, bArea?.powered ?? true)) {
-        (w.lit ? this.winLit : this.winDark).push(w);
+        (w.lit ? this.winLit : this.winDark).push(w); this.winFrames.push(w);
         if (w.broken) {
           const br = new THREE.Group();
           br.position.set(w.x - this.cx * CHUNK, w.y, w.z - this.cz * CHUNK); br.rotation.y = w.ry;
@@ -386,8 +386,23 @@ export class Chunk {
       this.group.add(im);
       this.winMeshes.push(im);
     };
-    mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.13, 0.035 + w.shade * 0.05));
-    mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.085, 0.9, 0.42 + w.shade * 0.17));
+    mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.08, 0.04 + w.shade * 0.015));
+    mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.09, 0.95, 0.52 + w.shade * 0.08));
+    // рамы — тёмный бортик вокруг каждого окна (depth)
+    if (this.winFrames.length) {
+      const frameGeo = new THREE.PlaneGeometry(1.08, 1.28);
+      const fm = new THREE.InstancedMesh(frameGeo, winFrameMat, this.winFrames.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), oneV = new THREE.Vector3(1, 1, 1);
+      this.winFrames.forEach((w, i) => {
+        e.set(0, w.ry, 0); q.setFromEuler(e);
+        const off = w.ry === 0 ? -0.02 : w.ry === Math.PI ? 0.02 : w.ry === Math.PI / 2 ? -0.02 : 0.02;
+        const wx = w.x + (w.ry === Math.PI / 2 ? off : w.ry === -Math.PI / 2 ? -off : 0);
+        const wz = w.z + (w.ry === 0 ? off : w.ry === Math.PI ? -off : 0);
+        m4.compose(new THREE.Vector3(wx - this.cx * CHUNK, w.y, wz - this.cz * CHUNK), q, oneV);
+        fm.setMatrixAt(i, m4);
+      });
+      fm.castShadow = false; fm.receiveShadow = false; fm.frustumCulled = false; this.group.add(fm); this.winMeshes.push(fm);
+    }
   }
   setLOD(level: number) {
     if (this.lod === level) return; this.lod = level;

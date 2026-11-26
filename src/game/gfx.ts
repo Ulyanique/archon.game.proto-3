@@ -4,8 +4,8 @@ import type { LandmarkSpec } from './terrain';
 
 // ---------- Общий разделяемый стейт освещения ----------
 export const shared = {
-  fogColor: new THREE.Color(0x889088),
-  sunDir: new THREE.Vector3(0.5, 0.7, 0.3),
+  fogColor: new THREE.Color(0x8ea0b4),
+  sunDir: new THREE.Vector3(0.35, 0.78, 0.35),
   flicker: 1,
 };
 
@@ -62,15 +62,13 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
         float d2_ = texture2D(uDetail, vWPos.yz * uScale * 0.23).r * bn_.x + texture2D(uDetail, vWPos.xz * uScale * 0.23).r * bn_.y + texture2D(uDetail, vWPos.xy * uScale * 0.23).r * bn_.z;
         float dtl_ = mix(1.0, (0.45 + d1_ * 0.9) * (0.6 + d2_ * 0.8), uStr);
         diffuseColor.rgb *= dtl_;
-        // модульные швы — трипланарная сетка панелей 1–3м, темнит шов
         if (uPanel > 0.001) {
           vec2 uvX_ = vWPos.yz * uPanel; vec2 uvY_ = vWPos.xz * uPanel; vec2 uvZ_ = vWPos.xy * uPanel;
           float jX_ = max(step(0.965, fract(uvX_.x)), step(0.965, fract(uvX_.y)));
           float jY_ = max(step(0.965, fract(uvY_.x)), step(0.965, fract(uvY_.y)));
           float jZ_ = max(step(0.965, fract(uvZ_.x)), step(0.965, fract(uvZ_.y)));
           float joint_ = jX_ * bn_.x + jY_ * bn_.y + jZ_ * bn_.z;
-          // фаска: чуть темнее + шероховатее
-          diffuseColor.rgb *= 1.0 - joint_ * 0.32;
+          diffuseColor.rgb *= 1.0 - joint_ * 0.48;
         }
         // потёки ржавчины — вертикальные тёмные полосы, только если uStreak>0
         if (uStreak > 0.001) {
@@ -94,15 +92,15 @@ export function makeFoliageSpec(count: number, seeded: () => number) {
 }
 
 export const mats = {
-  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.055, 0.75, 0, 0),
-  concrete: std(0x8a8c88, 0.95, 0.02, 0.25, 1.2, 0.38),
-  concreteDark: std(0x4d504f, 0.92, 0.04, 0.25, 1.2, 0.42),
-  metal: std(0x3c4146, 0.5, 0.75, 0.4, 0.4, 0.85),
-  rust: std(0x7a4a30, 0.9, 0.4, 0.3, 1.1, 0.28, 0.65),
-  amber: std(0xb5762a, 0.7, 0.3, 0.3, 0.3, 0, 0),
-  green: std(0x4a5c4c, 0.8, 0.2, 0.3, 0.3, 0.35),
-  wood: std(0x6b5238, 0.9, 0, 0.5, 0.5, 0.6),
-  plastic: std(0x55606a, 0.55, 0.05, 0.6, 0.5, 0, 0),
+  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98, metalness: 0 }), 0.07, 0.85, 0, 0),
+  concrete: std(0xa3a5a0, 0.92, 0.05, 0.22, 1.35, 0.38),
+  concreteDark: std(0x3e4142, 0.88, 0.06, 0.22, 1.35, 0.42),
+  metal: std(0x4a5058, 0.42, 0.78, 0.35, 0.45, 0.85),
+  rust: std(0x8b4a2e, 0.88, 0.35, 0.28, 1.25, 0.28, 0.75),
+  amber: std(0xc47a18, 0.65, 0.28, 0.3, 0.35, 0, 0),
+  green: std(0x4a6b4e, 0.82, 0.18, 0.28, 0.4, 0.35),
+  wood: std(0x7a5e3a, 0.88, 0.05, 0.45, 0.55, 0.6),
+  plastic: std(0x5e6a78, 0.52, 0.08, 0.55, 0.55, 0, 0),
   black: new THREE.MeshStandardMaterial({ color: 0x0c0d0e, roughness: 0.35, metalness: 0.9 }),
   irid: new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.25, metalness: 1, envMapIntensity: 1.2 }),
   bio: new THREE.MeshStandardMaterial({ color: 0x1e4a2c, roughness: 0.4, metalness: 0.1, emissive: 0x22ff88, emissiveIntensity: 0.55 }),
@@ -290,15 +288,14 @@ export class Particles {
   }
 }
 
-// ---------- Цикл дня и ночи ----------
 interface SkyKey { h: number; top: number; hor: number; sun: number; sunI: number; hs: number; hg: number; hi: number; night: number }
 const KEYS: SkyKey[] = [
   { h: 0, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
   { h: 5, top: 0x04060a, hor: 0x10181e, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
   { h: 6.8, top: 0x2a3a48, hor: 0xc08050, sun: 0xffb070, sunI: 1.4, hs: 0x607080, hg: 0x2a2018, hi: 0.7, night: 0.3 },
-  { h: 9, top: 0x5a7880, hor: 0x9aa8a0, sun: 0xfff0d8, sunI: 2.6, hs: 0xa0b0b8, hg: 0x4a4a40, hi: 1.0, night: 0 },
-  { h: 15, top: 0x5a7880, hor: 0x9aa8a0, sun: 0xfff0d8, sunI: 2.6, hs: 0xa0b0b8, hg: 0x4a4a40, hi: 1.0, night: 0 },
-  { h: 18, top: 0x2a3440, hor: 0xd08a48, sun: 0xff9a50, sunI: 2.0, hs: 0x806858, hg: 0x2a2420, hi: 0.75, night: 0.1 },
+  { h: 9, top: 0x6e8a98, hor: 0xb8c8d0, sun: 0xfff0d8, sunI: 2.8, hs: 0xa0b0b8, hg: 0x5a5a4a, hi: 1.0, night: 0 },
+  { h: 15, top: 0x6e8a98, hor: 0xb8c8d0, sun: 0xfff0d8, sunI: 2.8, hs: 0xa0b0b8, hg: 0x5a5a4a, hi: 1.0, night: 0 },
+  { h: 18, top: 0x3a4a58, hor: 0xc8a080, sun: 0xffb070, sunI: 2.1, hs: 0x807060, hg: 0x3a3028, hi: 0.85, night: 0.1 },
   { h: 20, top: 0x10161e, hor: 0x5a4038, sun: 0x905848, sunI: 0.8, hs: 0x403a50, hg: 0x1a1612, hi: 0.8, night: 0.7 },
   { h: 22, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
   { h: 24, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },

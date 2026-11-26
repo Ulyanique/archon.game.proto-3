@@ -65,9 +65,9 @@ export class Bootstrap {
     try {
       const pm = new THREE.PMREMGenerator(e.renderer);
       scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environmentIntensity = 0.3;
+      scene.environmentIntensity = 0.65;
     } catch (err) { console.warn('Environment map unavailable', err); }
-    scene.fog = new THREE.Fog(0x889088, 40, 300);
+    scene.fog = new THREE.Fog(0x8ea0b4, 70, 420);
     e.sky = makeSky(); scene.add(e.sky);
     e.sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
     e.sun.castShadow = true; e.sun.shadow.camera.near = 1; e.sun.shadow.camera.far = 260;
@@ -107,7 +107,7 @@ export class Bootstrap {
       if (e.sun.shadow.mapSize.x !== q.shadow && q.shadow > 0) { e.sun.shadow.mapSize.set(q.shadow, q.shadow); e.sun.shadow.map?.dispose(); e.sun.shadow.map = null as any; }
     }
     e.mgr.R = q.R; e.mgr.RP = Math.min(2, q.R - 1);
-    if (e.scene.fog) { (e.scene.fog as THREE.Fog).near = q.R * 12; (e.scene.fog as THREE.Fog).far = q.R * 64 * 0.92; }
+    if (e.scene.fog) { (e.scene.fog as THREE.Fog).near = q.R * 18; (e.scene.fog as THREE.Fog).far = q.R * 80; }
     e.audio.setVolumes({ master: s.master, music: s.music, sfx: s.sfx, ambient: s.ambient });
     e.resize();
     useHud.setState({ backend: (navigator as any).gpu ? 'WebGL2 (WebGPU доступен — резервный режим)' : 'WebGL2' });

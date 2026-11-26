@@ -129,6 +129,11 @@ function buildStart() {
     { id: 'wreck_car', kind: 'wreck', x: 6, z: -48, ry: 1.9, wreck: 'car' } as any,
     { id: 'mail_1', kind: 'mailbox', x: -25, z: -71, ry: 0.2 } as any,
     { id: 'dish_1', kind: 'satdish', x: -28, z: -64, ry: 0 } as any,
+    // центр площади — рынок, чтобы не было пусто как на скрине
+    { id: 'stall_1', kind: 'table', x: -1, z: -78, ry: 0.15, sx: 2.2, sy: 0.9, sz: 0.9 } as any,
+    { id: 'stall_2', kind: 'table', x: 3, z: -84, ry: -0.3, sx: 2.0, sy: 0.9, sz: 0.9 } as any,
+    { id: 'barrel_m1', kind: 'crateStatic', x: -5, z: -81, ry: 0.4 } as any,
+    { id: 'barrel_m2', kind: 'crateStatic', x: 7, z: -79, ry: -0.2 } as any,
   );
   s.terminals.push(
     { id: 'term_journal', x: -20.4, z: -73.2, ry: Math.PI, content: 'journal' },
