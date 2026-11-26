@@ -62,7 +62,7 @@ export class Chunk {
   phys: { body: RAPIER.RigidBody } | null = null;
   props: Prop[] = []; actors: Actor[] = []; doors: Door[] = []; inter: Interactable[] = []; ents: THREE.Object3D[] = []; lamps: Lamp[] = [];
   areas: Area[]; winDark: WindowSpec[] = []; winLit: WindowSpec[] = []; winMeshes: THREE.InstancedMesh[] = [];
-  foliage: THREE.InstancedMesh[] = []; terrainMesh!: THREE.Mesh; lod = 0;
+  foliage: THREE.InstancedMesh[] = []; treeGroups: THREE.Group[] = []; decals: THREE.Object3D[] = []; terrainMesh!: THREE.Mesh; lod = 0;
   constructor(public cx: number, public cz: number) {
     this.key = cx + ',' + cz;
     this.spec = chunkSpec(cx, cz);
@@ -170,7 +170,7 @@ export class Chunk {
         const kind = d.t === 'tree' ? (hash2(d.x, d.z, 9) < 0.5 ? 'pine' : 'birch') : 'bush';
         const tree = makeTree(kind as any, d.sx);
         tree.position.set(d.x - this.cx * CHUNK, d.y, d.z - this.cz * CHUNK);
-        tree.rotation.y = d.ry; this.group.add(tree); this.ents.push(tree);
+        tree.rotation.y = d.ry; this.group.add(tree); this.ents.push(tree); this.treeGroups.push(tree);
       }
     }
     // pod — аномалия: ядро + мягкое свечение без PointLight (не жрёт FPS)
@@ -236,12 +236,11 @@ export class Chunk {
           br.add(box(mats.wood, 0.88, 0.08, 0.02, 0, -0.18, 0.04));
           const d1 = box(mats.wood, 0.07, 1.08, 0.02, 0, 0, 0.04); d1.rotation.z = 0.35; br.add(d1);
           const d2 = box(mats.wood, 0.07, 1.08, 0.02, 0, 0, 0.04); d2.rotation.z = -0.35; br.add(d2);
-          this.group.add(br);
-          // осколки на земле под окном
+          this.group.add(br); this.decals.push(br);
           const shards = glassShards();
           const sx = w.x + (w.ry === 0 ? 0 : w.ry === Math.PI ? 0 : w.ry === Math.PI / 2 ? 0.7 : -0.7);
           const sz = w.z + (w.ry === 0 ? 0.7 : w.ry === Math.PI ? -0.7 : 0);
-          shards.position.set(sx - this.cx * CHUNK, y + 0.02, sz - this.cz * CHUNK); this.group.add(shards);
+          shards.position.set(sx - this.cx * CHUNK, y + 0.02, sz - this.cz * CHUNK); this.group.add(shards); this.decals.push(shards);
         }
       }
       // домовая табличка ГОСТ возле входа
@@ -281,30 +280,27 @@ export class Chunk {
       const hb = (b as any).h as number;
       if (hash2(b.x * 3, b.z * 7, 11) > 0.75 && b.kind === 'house') {
         const ac = acUnit(); ac.position.set(b.x + b.w / 2 + 0.2 - this.cx * CHUNK, y + hb * 0.65, b.z - this.cz * CHUNK); ac.rotation.y = Math.PI / 2; this.group.add(ac);
-        const streak = rustStreak(1.1); streak.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.3, b.z + 0.3 - this.cz * CHUNK); streak.rotation.y = Math.PI / 2; this.group.add(streak);
+        const streak = rustStreak(1.1); streak.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.3, b.z + 0.3 - this.cz * CHUNK); streak.rotation.y = Math.PI / 2; this.group.add(streak); this.decals.push(streak);
       }
       if (hash2(b.x * 5, b.z * 9, 13) > 0.65) {
         const dp = drainPipe(hb); dp.position.set(b.x - b.w / 2 + 0.22 - this.cx * CHUNK, y + hb / 2, b.z + b.d / 2 + 0.18 - this.cz * CHUNK); this.group.add(dp);
-        const streak = rustStreak(hb * 0.7); streak.position.set(b.x - b.w / 2 + 0.26 - this.cx * CHUNK, y + hb * 0.35, b.z + b.d / 2 + 0.22 - this.cz * CHUNK); this.group.add(streak);
+        const streak = rustStreak(hb * 0.7); streak.position.set(b.x - b.w / 2 + 0.26 - this.cx * CHUNK, y + hb * 0.35, b.z + b.d / 2 + 0.22 - this.cz * CHUNK); this.group.add(streak); this.decals.push(streak);
       }
       if (b.kind === 'house' && hash2(b.x, b.z, 17) > 0.82) {
         const bal = balcony(2.2, 0.9); bal.position.set(b.x - this.cx * CHUNK, y + hb * 0.45, b.z - b.d / 2 - 0.5 - this.cz * CHUNK); this.group.add(bal);
       }
-      // трещины на стенах — сторителлинг возраста
       if (hash2(b.x * 7, b.z * 11, 91) > 0.72 && b.kind !== 'ruin') {
-        const cr = crackDecal(); cr.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.55, b.z - this.cz * CHUNK); cr.rotation.y = Math.PI / 2; this.group.add(cr);
+        const cr = crackDecal(); cr.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.55, b.z - this.cz * CHUNK); cr.rotation.y = Math.PI / 2; this.group.add(cr); this.decals.push(cr);
       }
       // плющ на северной стене (где тень) — живой мир
       if (hash2(b.x * 11, b.z * 7, 33) > 0.72 && b.kind !== 'bunker') {
-        const ivy = ivyPlane(b.w * 0.6, b.h * 0.55); ivy.position.set(b.x - this.cx * CHUNK, y + b.h * 0.35, b.z - b.d / 2 - 0.16 - this.cz * CHUNK); this.group.add(ivy);
+        const ivy = ivyPlane(b.w * 0.6, b.h * 0.55); ivy.position.set(b.x - this.cx * CHUNK, y + b.h * 0.35, b.z - b.d / 2 - 0.16 - this.cz * CHUNK); this.group.add(ivy); this.decals.push(ivy);
       }
-      // бурьян у цоколя
       for (let k = 0; k < 2; k++) if (hash2(b.x + k * 9, b.z - k * 7, 44 + k) > 0.55) {
         const wc = weedCluster(0.8 + Math.random() * 0.4);
-        wc.position.set(b.x + (Math.random() - 0.5) * (b.w - 0.6) - this.cx * CHUNK, y + 0.02, b.z + b.d / 2 + 0.2 - this.cz * CHUNK); this.group.add(wc);
+        wc.position.set(b.x + (Math.random() - 0.5) * (b.w - 0.6) - this.cx * CHUNK, y + 0.02, b.z + b.d / 2 + 0.2 - this.cz * CHUNK); this.group.add(wc); this.decals.push(wc);
       }
-      // мох пятнами
-      if (hash2(b.x * 13, b.z * 17, 55) > 0.78) { const mp = mossPatch(); mp.position.set(b.x - this.cx * CHUNK + (Math.random() - 0.5) * 2, y + 0.06, b.z - this.cz * CHUNK + (Math.random() - 0.5) * 2); this.group.add(mp); }
+      if (hash2(b.x * 13, b.z * 17, 55) > 0.78) { const mp = mossPatch(); mp.position.set(b.x - this.cx * CHUNK + (Math.random() - 0.5) * 2, y + 0.06, b.z - this.cz * CHUNK + (Math.random() - 0.5) * 2); this.group.add(mp); this.decals.push(mp); }
       // интерьер — мебель внутри (только для стартовой локации пока, чтобы не спамить весь мир)
       if (b.kind !== 'ruin' && this.areas.some(a => a.id === 'tihiy_shlyuz' && a.buildings.includes(b))) {
         for (const f of furnishFor(b)) {
@@ -365,7 +361,8 @@ export class Chunk {
     const far = level >= 2, mid = level === 1;
     for (const im of this.foliage) im.visible = !far;
     for (const im of this.winMeshes) im.visible = !far;
-    // крошечные декоры дальше 2 колец не отбрасывают тени
+    for (const d of this.decals) d.visible = !far;
+    for (const t of this.treeGroups) t.visible = !far;
     this.group.traverse((o: any) => { if (o.isMesh && o !== this.terrainMesh) { const sh = !far && !mid; if (o.castShadow !== sh) o.castShadow = sh; } });
   }
 
