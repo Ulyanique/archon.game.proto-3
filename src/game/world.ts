@@ -6,7 +6,7 @@ import { mats, geo, box, buildLandmark, glowMaterial } from './gfx';
 import { windowPlacements, type WindowSpec } from './facade';
 import { Prop, Door, PROP_DEFS, type Interactable } from './entities';
 import { makeStreetLamp, makeCeilingLamp, makeTerminal, makeTree, makeDoorFrame, makeTrashPile } from './prefabs';
-import { annexesFor, acUnit, drainPipe, canopy, balcony, rustStreak, crackDecal, glassShards } from './building-kit';
+import { annexesFor, acUnit, drainPipe, canopy, balcony, rustStreak, crackDecal, glassShards, chimney, roofVent, crateStack } from './building-kit';
 import { furnishFor } from './interior-kit';
 import { ivyPlane, weedCluster, mossPatch } from './vegetation-kit';
 import { makeWreck, makeMailbox, makeSatDish } from './vehicle-kit';
@@ -315,7 +315,17 @@ export class Chunk {
       if (hash2(b.x * 7, b.z * 11, 91) > 0.72 && b.kind !== 'ruin') {
         const cr = crackDecal(); cr.position.set(b.x + b.w / 2 + 0.21 - this.cx * CHUNK, y + hb * 0.55, b.z - this.cz * CHUNK); cr.rotation.y = Math.PI / 2; this.group.add(cr); this.decals.push(cr);
       }
-      // плющ на северной стене (где тень) — живой мир
+      // крыша: труба и вентиляция
+      if (hash2(b.x * 11, b.z * 7, 21) > 0.58 && b.kind !== 'ruin' && b.kind !== 'vault') {
+        const ch = chimney(0.9 + hash2(b.x, b.z, 31) * 0.5); ch.position.set(b.x - b.w * 0.35 - this.cx * CHUNK, y + hb + 0.45, b.z - this.cz * CHUNK); this.group.add(ch); this.decals.push(ch);
+      }
+      if (hash2(b.x * 3, b.z * 11, 65) > 0.62) {
+        const vent = roofVent(); vent.position.set(b.x + b.w * 0.3 - this.cx * CHUNK, y + hb + 0.16, b.z - this.cz * CHUNK); this.group.add(vent); this.decals.push(vent);
+      }
+      // штабеля ящиков у склада/мастерской
+      if ((b.kind === 'storage' || b.kind === 'workshop') && hash2(b.x * 5, b.z * 7, 81) > 0.45) {
+        const st = crateStack(2 + Math.floor(hash2(b.x, b.z, 99) * 2)); st.position.set(b.x + b.w / 2 + 0.9 - this.cx * CHUNK, y + 0.02, b.z - this.cz * CHUNK); this.group.add(st); this.decals.push(st);
+      }
       if (hash2(b.x * 11, b.z * 7, 33) > 0.72 && b.kind !== 'bunker') {
         const ivy = ivyPlane(b.w * 0.6, b.h * 0.55); ivy.position.set(b.x - this.cx * CHUNK, y + b.h * 0.35, b.z - b.d / 2 - 0.16 - this.cz * CHUNK); this.group.add(ivy); this.decals.push(ivy);
       }

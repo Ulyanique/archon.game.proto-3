@@ -31,9 +31,28 @@ export function canopy(w: number): THREE.Group {
 export function balcony(w: number, d: number): THREE.Group {
   const g = new THREE.Group();
   g.add(new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mats.concrete));
-  // перила
   for (const xv of [-w / 2 + 0.04, w / 2 - 0.04]) g.add(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.6, d), mats.metal).translateX(xv));
-  g.add(new THREE.Mesh(new THREE.BoxGeometry(w, 0.6, 0.04), mats.metal));
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(w, 0.6, 0.04), mats.metal)); g.traverse((o: any) => o.castShadow = false); return g;
+}
+export function chimney(h = 1.2): THREE.Group {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.42, h, 0.42), mats.rust));
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), mats.concrete).translateY(h / 2 - 0.03));
+  g.traverse((o: any) => o.castShadow = false); return g;
+}
+export function roofVent(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.32, 7), mats.metal));
+  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.02, 7), mats.metal).translateY(0.16));
+  g.traverse((o: any) => o.castShadow = false); return g;
+}
+export function crateStack(n = 2): THREE.Group {
+  const g = new THREE.Group();
+  for (let i = 0; i < n; i++) {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), mats.wood);
+    c.position.set((i % 2) * 0.12, 0.45 + i * 0.92, (Math.floor(i / 2) % 2) * 0.1); c.castShadow = false; g.add(c);
+    c.rotation.y = (hash2(i * 13, i * 7, 3) - 0.5) * 0.25;
+  }
   return g;
 }
 
