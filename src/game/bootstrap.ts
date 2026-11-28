@@ -12,7 +12,7 @@ import type { Engine } from './engine';
 import type { Character } from './store';
 
 const Q: Record<string, { pr: number; shadow: number; R: number }> = {
-  low: { pr: 1, shadow: 0, R: 3 }, medium: { pr: 1.25, shadow: 1024, R: 4 }, high: { pr: 1.5, shadow: 2048, R: 5 }, ultra: { pr: 2, shadow: 4096, R: 6 },
+  low: { pr: 1, shadow: 0, R: 2 }, medium: { pr: 1, shadow: 1024, R: 3 }, high: { pr: 1.25, shadow: 2048, R: 4 }, ultra: { pr: 1.5, shadow: 2048, R: 5 },
 };
 
 function g_notify(t: string) { useGame.getState().notify(t, 'bad'); }
@@ -86,7 +86,7 @@ export class Bootstrap {
     const bounce = new THREE.HemisphereLight(0xffe8c8, 0x202830, 0.22); (bounce as any).isBounce = true; scene.add(bounce); (e as any)._bounce = bounce;
     e.flash = new THREE.SpotLight(0xfff2d0, 0, 45, 0.45, 0.4, 1.8);
     e.camera.add(e.flash, e.flash.target); e.flash.target.position.set(0, 0, -5);
-    for (let i = 0; i < 24; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 22, 1.8); l.castShadow = i < 6; l.shadow.mapSize.set(512, 512); l.shadow.radius = 4; scene.add(l); e.lampLights.push(l); }
+    for (let i = 0; i < 24; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 22, 1.8); l.castShadow = false; l.shadow.mapSize.set(512, 512); l.shadow.radius = 4; scene.add(l); e.lampLights.push(l); }
     e.fx = new Particles(scene);
     e.camera.add(e.vm); e.vm.position.set(0.22, -0.2, -0.45);
     ctx.scene = scene; ctx.camera = e.camera; ctx.fx = e.fx; ctx.audio = e.audio; ctx.engine = e as any;
@@ -129,8 +129,9 @@ export class Bootstrap {
     e.mgr.R = q.R; e.mgr.RP = Math.min(2, q.R - 1);
     if (e.scene.fog) { (e.scene.fog as THREE.Fog).near = q.R * 20; (e.scene.fog as THREE.Fog).far = q.R * 92; }
     // AAA: качество теней ламп
-    const lampShadow = q.shadow >= 2048;
-    for (let i = 0; i < e.lampLights.length; i++) e.lampLights[i].castShadow = lampShadow && i < 6;
+    // Кубическая карта тени point light требует шесть проходов на лампу.
+    // Оставляем одну такую лампу только на ультра; солнечные тени сохраняются.
+    for (let i = 0; i < e.lampLights.length; i++) e.lampLights[i].castShadow = s.quality === 'ultra' && i === 0;
     e.audio.setVolumes({ master: s.master, music: s.music, sfx: s.sfx, ambient: s.ambient });
     e.resize();
     useHud.setState({ backend: (navigator as any).gpu ? 'WebGL2 (WebGPU доступен — резервный режим)' : 'WebGL2' });

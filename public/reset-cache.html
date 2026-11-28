@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Восстановление ARCHON</title>
+  <style>
+    body { margin: 0; background: #080c0a; color: #d6ddcf; font: 16px/1.6 system-ui, sans-serif; }
+    main { max-width: 38rem; margin: 10vh auto; padding: 2rem; }
+    h1 { color: #e3a23c; } button, a { color: #0a0c0b; background: #e3a23c; border: 0; padding: .8rem 1rem; font: inherit; cursor: pointer; display: inline-block; text-decoration: none; }
+    .muted { color: #a5b1a4; } #result { min-height: 3rem; }
+  </style>
+</head>
+<body><main>
+  <h1>Восстановление ARCHON</h1>
+  <p>Эта страница отключит старый service worker игры и удалит её кэшированные файлы. Сохранения и настройки останутся на месте.</p>
+  <button id="reset" type="button">Очистить кэш игры</button>
+  <p id="result" class="muted" role="status" aria-live="polite"></p>
+  <a id="back" href="/" hidden>Открыть игру заново</a>
+  <script>
+    document.getElementById('reset').addEventListener('click', async function () {
+      var button = this, result = document.getElementById('result');
+      button.disabled = true;
+      result.textContent = 'Очищаем кэш…';
+      try {
+        if ('serviceWorker' in navigator) {
+          var registrations = await navigator.serviceWorker.getRegistrations();
+          var ours = registrations.filter(function (reg) {
+            return [reg.active, reg.waiting, reg.installing].some(function (worker) {
+              return worker && new URL(worker.scriptURL).origin === location.origin && new URL(worker.scriptURL).pathname === '/sw.js';
+            });
+          });
+          var unregistered = await Promise.all(ours.map(function (reg) { return reg.unregister(); }));
+          if (unregistered.some(function (ok) { return !ok; })) throw new Error('Не удалось отключить service worker');
+        }
+        if ('caches' in window) {
+          var keys = await caches.keys();
+          await Promise.all(keys.filter(function (key) { return key.startsWith('archon-'); }).map(function (key) { return caches.delete(key); }));
+        }
+        result.textContent = 'Готово. Откройте игру заново по кнопке ниже.';
+        document.getElementById('back').hidden = false;
+      } catch (error) {
+        result.textContent = 'Не удалось очистить кэш: ' + (error.message || error);
+        button.disabled = false;
+      }
+    });
+  </script>
+</main></body></html>

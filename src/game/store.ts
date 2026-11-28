@@ -43,7 +43,7 @@ export interface Settings {
   dynRes: boolean;
 }
 const loadSettings = (): Settings => {
-  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true, shake: 1, bob: 1, postfx: true, bloom: 0.5, grain: 0.5, aberration: 0.5, dynRes: true };
+  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true, shake: 1, bob: 1, postfx: true, bloom: 0.2, grain: 0.15, aberration: 0.08, dynRes: true };
   try {
     const raw = localStorage.getItem('archon.settings');
     if (raw) { const p = JSON.parse(raw); return { ...def, ...p, bindings: { ...DEFAULT_BINDINGS, ...(p.bindings || {}) } }; }

@@ -4,8 +4,9 @@ import { useGame, useHud } from './store';
 import { areasNear } from './terrain';
 import { bobOffset, smoothTo, leanRoll, landDip } from './camera-fx';
 import { clearRecoil, stepRecoil, breathSway } from './recoil';
-import { skyAt, shared, mats, glowMaterial } from './gfx';
+import { skyAt, shared, mats, glowMaterial, anchorDetailToObject } from './gfx';
 import type { Engine } from './engine';
+import { makeR9 } from './viewmodel';
 
 const Q: Record<string, { pr: number; shadow: number; R: number }> = {
   low: { pr: 1, shadow: 0, R: 3 }, medium: { pr: 1.25, shadow: 1024, R: 4 }, high: { pr: 1.5, shadow: 2048, R: 5 }, ultra: { pr: 2, shadow: 4096, R: 6 },
@@ -21,10 +22,16 @@ export class Visual {
     if (!force && key === e.vmId) return;
     e.vmId = key;
     clearRecoil(e.recoil);
-    while (e.vm.children.length) e.vm.remove(e.vm.children[0]);
+    while (e.vm.children.length) {
+      const child = e.vm.children[0];
+      child.traverse((object) => { if (object instanceof THREE.Mesh) object.geometry.dispose(); });
+      e.vm.remove(child);
+    }
     const dark = mats.black, acc = mats.amber, metal = mats.metal;
     const add = (m: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); e.vm.add(b); return b; };
-    if (w.kind === 'gun') {
+    if (id === 'pistol_r9' && w.kind === 'gun') {
+      e.vm.add(makeR9());
+    } else if (w.kind === 'gun') {
       const L = w.len;
       add(dark, 0.06, 0.09, L * 0.6, 0, 0, -L * 0.3);
       add(metal, 0.035, 0.035, L * 0.5, 0, 0.015, -L * 0.7);
@@ -38,6 +45,7 @@ export class Visual {
     } else if (w.kind === 'thrown') {
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mats.green); s.position.set(0, 0, -0.25); e.vm.add(s); add(mats.skin, 0.08, 0.08, 0.1, 0, -0.04, -0.15);
     } else { add(mats.skin, 0.09, 0.09, 0.14, 0, -0.05, -0.2); add(mats.skin, 0.09, 0.09, 0.14, -0.4, -0.08, -0.25); }
+    anchorDetailToObject(e.vm);
   }
 
   visual(real: number, dt: number) {
@@ -199,7 +207,7 @@ export class Visual {
         const attn = 1 - Math.min(0.35, dist / 120);
         pl.userData.base = (c.mode === 'on' ? 24 : 8) * attn;
         pl.distance = c.l.kind === 'ceil' ? 18 : 26; pl.decay = 1.8;
-        pl.castShadow = i < 6 && e.renderer.shadowMap.enabled;
+        pl.castShadow = i === 0 && useGame.getState().settings.quality === 'ultra' && e.renderer.shadowMap.enabled;
       });
     }
     for (const pl of e.lampLights) {

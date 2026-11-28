@@ -9,6 +9,7 @@ import { cn } from '@/utils/cn';
 import { engine } from '@/game/engine';
 import { radBand } from '@/game/radiation';
 import { wearBand } from '@/game/durability';
+import { mats } from '@/game/gfx';
 
 const fmtTime = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
 const bearing = (dx: number, dz: number) => ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
@@ -162,7 +163,7 @@ export function HUD() {
       {/* верх-право: миникарта */}
       <div className="absolute right-4 top-3 flex flex-col items-end gap-1">
         {s.minimap && <Minimap />}
-        <div className="text-[9px] text-[#46524a]">{hud.fps} FPS · X {Math.round(hud.px)} Z {Math.round(hud.pz)}</div>
+        <div className="text-[9px] text-[#46524a]">{hud.fps} FPS · X {Math.round(hud.px)} Z {Math.round(hud.pz)}{process.env.NODE_ENV === 'development' && ` · земля ${mats.terrain.normalMap ? 'старый материал' : 'v2'}`}</div>
       </div>
 
       {/* уведомления */}
