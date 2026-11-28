@@ -22,6 +22,8 @@ function makePBRTexture(N: number, fn: (x: number, y: number, rnd: () => number)
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
   t.anisotropy = 8; t.needsUpdate = true;
+  // резкость: отключаем размытый mipmap для DataTexture — трилинейка мылит 512 на фасаде в 4м
+  t.minFilter = THREE.LinearFilter;
   return t;
 }
 // ПБС-альбедо: бетон с заполнителем, песок пустыни, металл — всё генерируется на лету, тайлится без шва
@@ -30,46 +32,53 @@ function pbrAlbedo(kind: 'concrete' | 'sand' | 'metal' | 'rust'): THREE.DataText
   if (pbrCache.has(kind)) return pbrCache.get(kind)!;
   let tex: THREE.DataTexture;
   if (kind === 'concrete') {
-    tex = makePBRTexture(512, (x, y, rnd) => {
-      const v = 155 + (rnd() - 0.5) * 28 + Math.sin(x * 0.07) * 6 + Math.cos(y * 0.05) * 6;
-      const spot = rnd() < 0.012 ? -38 : rnd() < 0.02 ? 22 : 0; // заполнитель / трещинка
+    // 1024 + резкий контраст щебня + швы панелей 1.2м — убирает «мыло»
+    tex = makePBRTexture(1024, (x, y, rnd) => {
+      const isJoint = (x % 96 < 2) || (y % 96 < 2); // шов панели
+      const jointDark = isJoint ? -34 : 0;
+      const v = 162 + (rnd() - 0.5) * 42 + Math.sin(x * 0.11) * 8 + Math.cos(y * 0.09) * 8 + jointDark;
+      const spot = rnd() < 0.018 ? -48 : rnd() < 0.028 ? 28 : 0; // щебень чёткий
       const c = Math.max(0, Math.min(255, v + spot));
-      return [c, c - 2, c - 6];
+      return [c, c - 1, c - 4];
     });
   } else if (kind === 'sand') {
-    tex = makePBRTexture(512, (x, y, rnd) => {
-      const base = 200 + Math.sin(x * 0.04) * 10 + Math.cos(y * 0.03) * 8;
-      const grain = (rnd() - 0.5) * 18;
+    tex = makePBRTexture(1024, (x, y, rnd) => {
+      const base = 204 + Math.sin(x * 0.07) * 12 + Math.cos(y * 0.06) * 10;
+      const grain = (rnd() - 0.5) * 28; // крупнее зерно — читается
       const r = base + grain, g = base - 8 + grain * 0.7, b = base - 22 + grain * 0.5;
       return [r, g, b] as any;
     });
   } else if (kind === 'metal') {
-    tex = makePBRTexture(256, (_x, y, rnd) => {
-      const streak = Math.sin(y * 0.25 + rnd() * 0.2) * 12;
-      const v = 88 + streak + (rnd() - 0.5) * 10;
+    tex = makePBRTexture(512, (_x, y, rnd) => {
+      const streak = Math.sin(y * 0.35 + rnd() * 0.2) * 16;
+      const v = 92 + streak + (rnd() - 0.5) * 12;
       return [v, v + 1, v + 3];
     });
   } else {
-    tex = makePBRTexture(256, (x, _y, rnd) => {
-      const v = 128 + (rnd() - 0.5) * 30 + Math.sin(x * 0.05) * 10;
+    tex = makePBRTexture(512, (x, _y, rnd) => {
+      const v = 132 + (rnd() - 0.5) * 36 + Math.sin(x * 0.08) * 14;
       return [v + 18, v - 22, v - 58];
     });
   }
-  tex.repeat.set(kind === 'sand' ? 0.35 : kind === 'concrete' ? 0.5 : 1, kind === 'sand' ? 0.35 : kind === 'concrete' ? 0.5 : 1);
+  tex.repeat.set(kind === 'sand' ? 0.85 : kind === 'concrete' ? 1.2 : 1.5, kind === 'sand' ? 0.85 : kind === 'concrete' ? 1.2 : 1.5);
+  // анизотропия максимум — стены под углом не мылятся
+  tex.anisotropy = 16;
   pbrCache.set(kind, tex); return tex;
 }
 function pbrNormal(kind: 'concrete' | 'sand'): THREE.DataTexture {
   const key = kind + '_n';
   if (pbrCache.has(key)) return pbrCache.get(key)!;
-  const tex = makePBRTexture(256, (x, y, rnd) => {
-    // фейк-нормал из шума: наклон в R/G, Z фиксирован
-    const h1 = Math.sin(x * 0.18) * Math.cos(y * 0.18);
-    const h2 = (rnd() - 0.5) * 0.6;
-    const nx = 128 + h1 * 18 + h2 * 12;
-    const ny = 128 + Math.cos(x * 0.14) * 14 + h2 * 10;
-    return [nx, ny, 192, 255] as any;
+  const tex = makePBRTexture(kind === 'concrete' ? 1024 : 512, (x, y, rnd) => {
+    // резкий нормал: крупная рябь бетона + микро-щебень, без размытого sin 0.14
+    const h1 = Math.sin(x * 0.22) * Math.cos(y * 0.22);
+    const h2 = (rnd() - 0.5) * 0.9;
+    const joint = (x % 96 < 2) || (y % 96 < 2) ? 22 : 0; // шов выпирает
+    const nx = 128 + h1 * 26 + h2 * 16 + joint;
+    const ny = 128 + Math.cos(x * 0.19) * 20 + h2 * 14;
+    return [nx, ny, 196, 255] as any;
   });
   (tex as any).isNormalMap = true;
+  tex.anisotropy = 16;
   pbrCache.set(key, tex); return tex;
 }
 
@@ -206,13 +215,13 @@ export function makeFoliageSpec(count: number, seeded: () => number) {
 
 export const mats = {
   terrain: (() => {
-    const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, transparent: false, map: pbrAlbedo('sand'), normalMap: pbrNormal('sand') as any }), 0.065, 0.62, 0, 0);
-    (m as any).normalScale = new THREE.Vector2(0.65, 0.65); m.envMapIntensity = 0.30; return m;
+    const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, transparent: false, map: pbrAlbedo('sand'), normalMap: pbrNormal('sand') as any }), 0.09, 0.52, 0, 0);
+    (m as any).normalScale = new THREE.Vector2(0.85, 0.85); m.envMapIntensity = 0.30; return m;
   })(),
-  concrete: std(0xc8c8c2, 0.88, 0.04, 0.20, 1.05, 0.32, 'concrete' as any),
-  concreteDark: std(0x5a5e5c, 0.90, 0.07, 0.20, 1.00, 0.34, 'concrete' as any),
-  metal: std(0x8a8e96, 0.32, 0.72, 0.32, 0.55, 0.55, 'metal' as any),
-  rust: std(0x7a4a2e, 0.78, 0.38, 0.26, 1.00, 0.24, 0.65, 'rust' as any),
+  concrete: std(0xdeded6, 0.92, 0.04, 0.48, 0.85, 0.38, 'concrete' as any),
+  concreteDark: std(0x6a6e6a, 0.90, 0.06, 0.48, 0.80, 0.40, 'concrete' as any),
+  metal: std(0x9aa0a8, 0.32, 0.68, 0.55, 0.50, 0.55, 'metal' as any),
+  rust: std(0x7a4a2e, 0.78, 0.38, 0.42, 0.85, 0.30, 0.65, 'rust' as any),
   amber: std(0xc47a18, 0.62, 0.28, 0.28, 0.40, 0, 0),
   green: std(0x4a6b4e, 0.80, 0.16, 0.26, 0.45, 0.36),
   wood: std(0x8a6e52, 0.82, 0.06, 0.42, 0.60, 0.62),
