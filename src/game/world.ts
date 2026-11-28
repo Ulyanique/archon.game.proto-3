@@ -411,10 +411,11 @@ export class Chunk {
       this.group.add(im); this.winMeshes.push(im);
     };
     const winBackDark = new THREE.MeshBasicMaterial({ color: 0x0a0e14, side: THREE.DoubleSide });
-    const winBackLit = new THREE.MeshStandardMaterial({ color: 0x5a3a14, emissive: 0xffb640, emissiveIntensity: 0.55 });
+    const winBackLit = new THREE.MeshStandardMaterial({ color: 0x6a4418, emissive: 0xffb640, emissiveIntensity: 1.15 });
     mkBack(this.winDark, winBackDark); mkBack(this.winLit, winBackLit);
-    mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.08, 0.04 + w.shade * 0.015));
-    mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.09, 0.95, 0.52 + w.shade * 0.08));
+    mk(this.winDark, winDarkMat, (w) => _cWin.setHSL(0.6, 0.08, 0.05 + w.shade * 0.015));
+    mk(this.winLit, winLitMat, (w) => _cWin.setHSL(0.09, 0.98, 0.58 + w.shade * 0.08));
+    // Fallout-жёлтый свет из окон — добавляем мягкое свечение на стену (light spill)
     if (this.winFrames.length) {
       const frameGeo = new THREE.PlaneGeometry(1.08, 1.28);
       const fm = new THREE.InstancedMesh(frameGeo, winFrameMat, this.winFrames.length);
@@ -428,6 +429,34 @@ export class Chunk {
         fm.setMatrixAt(i, m4);
       });
       fm.castShadow = false; fm.receiveShadow = false; fm.frustumCulled = false; this.group.add(fm); this.winMeshes.push(fm);
+      // подоконники — маленький выступ под каждым окном, ловит тень и читается как HL2
+      const sillGeo = new THREE.BoxGeometry(1.12, 0.06, 0.14);
+      const sillMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a0, roughness: 0.85 });
+      const sillIm = new THREE.InstancedMesh(sillGeo, sillMat, this.winFrames.length);
+      this.winFrames.forEach((w, i) => {
+        e.set(0, w.ry, 0); q.setFromEuler(e);
+        const ax = Math.sin(w.ry) * 0.06, az = Math.cos(w.ry) * 0.06;
+        m4.compose(new THREE.Vector3(w.x + ax - this.cx * CHUNK, w.y - 0.58, w.z + az - this.cz * CHUNK), q, oneV);
+        sillIm.setMatrixAt(i, m4);
+      });
+      sillIm.castShadow = true; sillIm.receiveShadow = true; sillIm.frustumCulled = false;
+      this.group.add(sillIm); this.winMeshes.push(sillIm as any);
+      // световые пятна под горящими окнами — fake light spill на фасад
+      if (this.winLit.length) {
+        const spillGeo = new THREE.PlaneGeometry(1.8, 1.6);
+        const spillMat = new THREE.MeshBasicMaterial({ color: 0xffb640, transparent: true, opacity: 0.10, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+        const spillIm = new THREE.InstancedMesh(spillGeo, spillMat, this.winLit.length);
+        this.winLit.forEach((w, i) => {
+          e.set(0, w.ry, 0); q.setFromEuler(e);
+          const ax = Math.sin(w.ry) * 0.04, az = Math.cos(w.ry) * 0.04;
+          m4.compose(new THREE.Vector3(w.x + ax - this.cx * CHUNK, w.y - 0.55, w.z + az - this.cz * CHUNK), q, oneV);
+          spillIm.setMatrixAt(i, m4);
+          // лёгкая вариация яркости по shade
+          spillIm.setColorAt(i, _cWin.setHSL(0.09, 0.9, 0.5 + w.shade * 0.05));
+        });
+        if (spillIm.instanceColor) spillIm.instanceColor.needsUpdate = true;
+        spillIm.frustumCulled = false; this.group.add(spillIm); this.winMeshes.push(spillIm);
+      }
     }
   }
   setLOD(level: number) {

@@ -109,11 +109,13 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
           // высолы на стыках — светлые полосы вниз
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92,0.90,0.84), streakMask_ * 0.08 * step(0.5, fract(vWPos.y * 0.5)));
         }
-        // микрозатенение на изломах — по детали как fake AO + высотный градиент (пыль внизу темнее)
+        // микрозатенение + цоколь — AO снизу здания как в HL2 (тёмный низ 1.2м)
         float ao_ = 0.90 + d2_ * 0.10;
         float dust_ = smoothstep(8.0, 0.5, vHeight) * 0.12 * (0.5 + d1_ * 0.5);
+        float plinth_ = smoothstep(1.45, 0.15, vHeight) * 0.18; // цоколь темнее
         diffuseColor.rgb *= ao_;
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82,0.78,0.72), dust_);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78,0.74,0.68), dust_ + plinth_*0.6);
+        diffuseColor.rgb *= 1.0 - plinth_*0.22;
         `)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor * (0.68 + 0.55 * dtl_ + colNoise_.r * 0.08), 0.0, 1.0);\n if (uPanel > 0.001) roughnessFactor = min(1.0, roughnessFactor + 0.20 * (max(step(0.965, fract(vWPos.yz * uPanel).x), step(0.965, fract(vWPos.yz * uPanel).y)) * bn_.x + max(step(0.965, fract(vWPos.xz * uPanel).x), step(0.965, fract(vWPos.xz * uPanel).y)) * bn_.y + max(step(0.965, fract(vWPos.xy * uPanel).x), step(0.965, fract(vWPos.xy * uPanel).y)) * bn_.z));\n // пыль внизу — шероховатее\n roughnessFactor = mix(roughnessFactor, min(1.0, roughnessFactor + 0.12), smoothstep(6.0, 0.2, vHeight));');
   };
