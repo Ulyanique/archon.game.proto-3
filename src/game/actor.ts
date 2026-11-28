@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RAPIER } from './physics';
 import { ctx } from './ctx';
-import { geo, mats, box } from './gfx';
+import { geo, mats, box, anchorDetailToObject } from './gfx';
 import { heightAt, lootFor } from './terrain';
 import { ITEMS, type WeaponStats } from './data';
 import { mulberry32 } from './noise';
@@ -69,6 +69,7 @@ export class Actor {
     this.wpn = o.type === 'raider' ? (strHash(o.id) % 2 ? EW.raiderCarbine : EW.raiderPistol) : (EW as any)[o.type] ?? EW.npc;
     this.mag = this.wpn.mag || 12;
     this.buildMesh(o.spec);
+    anchorDetailToObject(this.outer);
     this.curP.set(o.x, cy, o.z); this.prevP.copy(this.curP);
     this.state = o.type === 'npc' ? 'idle' : o.type === 'companion' ? 'follow' : o.type === 'turret' ? 'scan' : 'patrol';
     ctx.scene.add(this.outer);

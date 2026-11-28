@@ -5,7 +5,7 @@ import { listSaves, deleteSave, type SaveMeta } from '@/game/save';
 import { Btn, Panel } from './kit';
 import { SettingsPanel } from './Panels';
 import { HallPanel, CloudSaves } from './Cloud';
-const keyart = '/menu-keyart.jpg';
+import keyart from '@/assets/menu-keyart.jpg';
 
 function compat() {
   try {
@@ -55,6 +55,7 @@ const ok = (v: boolean) => (v ? '✓' : '✗');
 
 export function MainMenu() {
   const [view, setView] = useState<View>('main');
+  const [artSource, setArtSource] = useState<'primary' | 'fallback' | 'failed'>('primary');
   const [saves, setSaves] = useState<SaveMeta[]>([]);
   const setPhase = useGame((s) => s.setPhase);
   const c = compat();
@@ -63,13 +64,19 @@ export function MainMenu() {
   return (
     <div className="scan absolute inset-0 select-none overflow-hidden bg-[#05080a] text-[#cdd6d0]">
       {/* Ключ-арт: одна статичная картинка вместо градиента и рукописного SVG-силуэта. */}
-      <img
-        src={keyart}
+      {artSource !== 'failed' && <img
+        src={artSource === 'fallback' ? '/menu-keyart.jpg?v=2' : keyart.src}
+        onError={() => setArtSource((current) => current === 'primary' ? 'fallback' : 'failed')}
         alt=""
         aria-hidden
         draggable={false}
         className="menu-art pointer-events-none absolute inset-0 h-full w-full object-cover object-[64%_42%]"
-      />
+      />}
+      {artSource === 'failed' && (
+        <div role="status" className="absolute bottom-12 right-4 z-20 max-w-sm border border-amber-700 bg-black/90 p-3 text-xs text-amber-200">
+          Фон меню не загрузился. Проверьте доступность изображений в превью и обновите страницу.
+        </div>
+      )}
       {/* Скримы: тень слева под текст, уход в черноту снизу и по краям. */}
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(100deg,rgba(4,7,6,0.94)_0%,rgba(4,7,6,0.78)_26%,rgba(4,7,6,0.25)_52%,rgba(4,7,6,0.05)_70%)]" />
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(3,5,5,0.88)_0%,transparent_26%)]" />

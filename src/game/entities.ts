@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RAPIER } from './physics';
 import { ctx } from './ctx';
-import { geo, mats, box } from './gfx';
+import { geo, mats, box, anchorDetailToObject } from './gfx';
 import type { GapSpec, BuildingSpec } from './terrain';
 
 export interface Interactable {
@@ -44,6 +44,7 @@ export class Prop {
     this.body = rb;
     ctx.physics.reg(this.collider, { type: 'prop', obj: this });
     this.mesh = this.buildMesh();
+    anchorDetailToObject(this.mesh);
     ctx.scene.add(this.mesh);
     this.curP.set(x, y, z); this.prevP.copy(this.curP);
     this.curQ.copy(rb.rotation() as any); this.prevQ.copy(this.curQ);
@@ -121,6 +122,7 @@ export class Door {
       stripe.scale.set(1.02, 0.25 / gap.h, 1.02); stripe.position.set(0, 0.3, 0);
       const lamp = box(mats.red, 0.3, 0.08, 0.3, 0, 0.45, 0); this.mesh.add(lamp); lamp.scale.set(sx > sz ? 0.2 : 1.4, 0.05, sz > sx ? 0.2 : 1.4); lamp.position.set(0, 0.5, 0); lamp.castShadow = false;
     }
+    anchorDetailToObject(this.mesh);
     ctx.scene.add(this.mesh);
     this.body = ctx.physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, this.base.y, z));
     this.collider = ctx.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(sx / 2, gap.h / 2, sz / 2).setFriction(0.8), this.body);

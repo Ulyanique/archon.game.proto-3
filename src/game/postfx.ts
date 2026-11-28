@@ -163,7 +163,7 @@ const FilmShader = {
       float t = floor(uTime * 24.0);
       float g = hash(gl_FragCoord.xy + t * 17.0) - 0.5;
       float l = dot(c, vec3(0.299, 0.587, 0.114));
-      c += g * uGrain * (0.055 + uNight * 0.03) * (1.15 - l);
+      c += g * uGrain * (0.010 + uNight * 0.006) * (1.15 - l);
       // дизеринг против бандинга в градиентах неба
       c += (hash(gl_FragCoord.xy + 91.7) - 0.5) / 255.0;
       gl_FragColor = vec4(max(c, 0.0), 1.0);
