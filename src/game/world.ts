@@ -56,7 +56,7 @@ function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
   return out;
 }
 
-const PALETTE = { dust: new THREE.Color(0x8c8678), dark: new THREE.Color(0x363b35), moss: new THREE.Color(0x4d6744), rust: new THREE.Color(0x8a5a38), plate: new THREE.Color(0x9aa0a0) };
+const PALETTE = { dust: new THREE.Color(0xc8b898), dark: new THREE.Color(0x5a5048), moss: new THREE.Color(0x6b7a4a), rust: new THREE.Color(0x8e5a38), plate: new THREE.Color(0xb8b8b2) };
 const _c = new THREE.Color();
 
 export class Chunk {
@@ -93,10 +93,12 @@ export class Chunk {
       nor[vi * 3] = nx / l; nor[vi * 3 + 1] = 1 / l; nor[vi * 3 + 2] = nz / l;
       const wx = this.cx * CHUNK + i * step, wz = this.cz * CHUNK + j * step;
       const slope = 1 - 1 / l;
-      const nv = noise2(wx * 0.02, wz * 0.02) * 0.5 + 0.5;
-      _c.copy(PALETTE.dust).lerp(PALETTE.moss, smoothstep(0.32, 0.68, nv) * 0.92 * (1 - smoothstep(8, 38, h)));
-      _c.lerp(PALETTE.dark, smoothstep(0.08, 0.32, slope));
-      _c.lerp(PALETTE.rust, smoothstep(0.48, 0.78, fbm(wx * 0.011 + 3, wz * 0.011, 2) * 0.5 + 0.5) * 0.42);
+      // Fallout-пустыня: крупные песчаные вариации + редкая сухая трава, меньше грязи
+      const nv = noise2(wx * 0.012, wz * 0.012) * 0.5 + 0.5;
+      const largeNoise = fbm(wx * 0.008 + 10, wz * 0.008, 2) * 0.5 + 0.5;
+      _c.copy(PALETTE.dust).lerp(PALETTE.moss, smoothstep(0.42, 0.78, nv) * 0.35 * largeNoise * (1 - smoothstep(6, 32, h)));
+      _c.lerp(PALETTE.dark, smoothstep(0.12, 0.38, slope) * 0.85);
+      _c.lerp(PALETTE.rust, smoothstep(0.55, 0.82, fbm(wx * 0.009 + 3, wz * 0.009, 2) * 0.5 + 0.5) * 0.28);
       for (const a of nearAreas) {
         const d = Math.hypot(wx - a.x, wz - a.z);
         const w = 1 - smoothstep(a.flat * 0.85, a.flat * 1.15, d);

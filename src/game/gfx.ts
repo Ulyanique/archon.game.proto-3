@@ -358,15 +358,16 @@ export class Particles {
 
 interface SkyKey { h: number; top: number; hor: number; sun: number; sunI: number; hs: number; hg: number; hi: number; night: number }
 const KEYS: SkyKey[] = [
-  { h: 0, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
-  { h: 5, top: 0x04060a, hor: 0x10181e, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
-  { h: 6.8, top: 0x2a3a48, hor: 0xc08050, sun: 0xffb070, sunI: 1.4, hs: 0x607080, hg: 0x2a2018, hi: 0.7, night: 0.3 },
-  { h: 9, top: 0x6e8a98, hor: 0xb8c8d0, sun: 0xfff0d8, sunI: 2.8, hs: 0xa0b0b8, hg: 0x5a5a4a, hi: 1.0, night: 0 },
-  { h: 15, top: 0x6e8a98, hor: 0xb8c8d0, sun: 0xfff0d8, sunI: 2.8, hs: 0xa0b0b8, hg: 0x5a5a4a, hi: 1.0, night: 0 },
-  { h: 18, top: 0x3a4a58, hor: 0xc8a080, sun: 0xffb070, sunI: 2.1, hs: 0x807060, hg: 0x3a3028, hi: 0.85, night: 0.1 },
-  { h: 20, top: 0x10161e, hor: 0x5a4038, sun: 0x905848, sunI: 0.8, hs: 0x403a50, hg: 0x1a1612, hi: 0.8, night: 0.7 },
-  { h: 22, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
-  { h: 24, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
+  // Fallout-пустыня: тёплый день — голубой верх, песочный горизонт, жёсткое солнце
+  { h: 0, top: 0x0a0f1a, hor: 0x1a1e28, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
+  { h: 5, top: 0x10182a, hor: 0x253040, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
+  { h: 6.8, top: 0x5a6a82, hor: 0xd9a86a, sun: 0xffb86a, sunI: 1.6, hs: 0x7a8a9a, hg: 0x3a3020, hi: 0.75, night: 0.25 },
+  { h: 9, top: 0x7ba0c0, hor: 0xe8d5a8, sun: 0xfff2d0, sunI: 3.2, hs: 0xb8c8d8, hg: 0x8a7a58, hi: 1.0, night: 0 },
+  { h: 15, top: 0x7ba0c0, hor: 0xe8d5a8, sun: 0xfff2d0, sunI: 3.2, hs: 0xb8c8d8, hg: 0x8a7a58, hi: 1.0, night: 0 },
+  { h: 18.2, top: 0x5a6a82, hor: 0xe8a86a, sun: 0xffb070, sunI: 2.4, hs: 0x8a7a6a, hg: 0x4a3a28, hi: 0.88, night: 0.08 },
+  { h: 20, top: 0x1a1e3a, hor: 0x6a3a32, sun: 0x904848, sunI: 0.7, hs: 0x403a50, hg: 0x1a1612, hi: 0.8, night: 0.72 },
+  { h: 22, top: 0x0a0f1a, hor: 0x1a1e28, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
+  { h: 24, top: 0x0a0f1a, hor: 0x1a1e28, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
 ];
 const _a = new THREE.Color(), _b = new THREE.Color();
 export function skyAt(hour: number) {

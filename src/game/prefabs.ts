@@ -63,27 +63,27 @@ export function makeTerminal(): THREE.Group {
   return g;
 }
 
-// Деревья примитивами — LOD0: низкополи, без теней (тени — главный пожиратель FPS)
+// Деревья — Fallout/HL2 стиль: приглушённая палитра, низкополи ico, плоская тень
 export function makeTree(kind: 'pine' | 'birch' | 'bush', scale = 1): THREE.Group {
   const g = new THREE.Group();
   if (kind === 'pine') {
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * scale, 0.11 * scale, 3.0 * scale, 6), mats.wood);
     trunk.position.y = 1.5 * scale; g.add(trunk);
-    // 2 конуса вместо 3, 6 граней вместо 8
+    // 2 конуса — цвет как у HL2: пыльный оливковый, не ярко-зелёный
     for (let i = 0; i < 2; i++) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry((0.85 - i * 0.18) * scale, 1.05 * scale, 6), new THREE.MeshStandardMaterial({ color: 0x2f4a2e, roughness: 0.95 }));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry((0.85 - i * 0.18) * scale, 1.05 * scale, 6), new THREE.MeshStandardMaterial({ color: 0x3d4f2e, roughness: 0.96 }));
       cone.position.y = (1.7 + i * 0.7) * scale; g.add(cone);
     }
   } else if (kind === 'birch') {
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * scale, 0.09 * scale, 2.8 * scale, 6), new THREE.MeshStandardMaterial({ color: 0xe8e6d8, roughness: 0.9 }));
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * scale, 0.09 * scale, 2.8 * scale, 6), new THREE.MeshStandardMaterial({ color: 0xd8d4c8, roughness: 0.9 }));
     trunk.position.y = 1.4 * scale; g.add(trunk);
     for (let i = 0; i < 2; i++) g.add(box(mats.black, 0.015, 0.1, 0.06, 0, 0.8 + i * 0.7, 0.04));
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.82 * scale, 7, 5), new THREE.MeshStandardMaterial({ color: 0x5a7a3a, roughness: 1 }));
+    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.82 * scale, 0), new THREE.MeshStandardMaterial({ color: 0x4a5e2e, roughness: 1, flatShading: true }));
     crown.position.y = 2.9 * scale; g.add(crown);
   } else {
     const s = 0.7 * scale;
     for (let i = 0; i < 2; i++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.5 * s, 5, 4), new THREE.MeshStandardMaterial({ color: 0x4a6a3a, roughness: 1 }));
+      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5 * s, 0), new THREE.MeshStandardMaterial({ color: 0x4d5a3a, roughness: 1, flatShading: true }));
       b.position.set((Math.random() - 0.5) * 0.45 * s, 0.35 * s + i * 0.3 * s, (Math.random() - 0.5) * 0.45 * s); b.scale.set(1 + Math.random() * 0.3, 0.7, 1); g.add(b);
     }
   }

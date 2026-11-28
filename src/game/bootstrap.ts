@@ -69,14 +69,14 @@ export class Bootstrap {
       scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environmentIntensity = 0.65;
     } catch (err) { console.warn('Environment map unavailable', err); }
-    scene.fog = new THREE.Fog(0xa8becf, 140, 720);
+    scene.fog = new THREE.Fog(0xd8c8a8, 160, 750);
     e.sky = makeSky(); scene.add(e.sky);
-    e.sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+    e.sun = new THREE.DirectionalLight(0xfff0d0, 3.0);
     e.sun.castShadow = true; e.sun.shadow.camera.near = 0.5; e.sun.shadow.camera.far = 320;
     const sc = e.sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70;
     e.sun.shadow.bias = -0.00035; e.sun.shadow.normalBias = 0.035; e.sun.shadow.radius = 3.5; (e.sun.shadow as any).blurSamples = 8;
     scene.add(e.sun, e.sun.target);
-    e.hemi = new THREE.HemisphereLight(0xa8bcc8, 0x3e3528, 0.95);
+    e.hemi = new THREE.HemisphereLight(0xc8d8e8, 0x6a5a3a, 0.95);
     scene.add(e.hemi);
     // AAA: дополнительный заполняющий свет — имитация отскока от земли
     const bounce = new THREE.HemisphereLight(0xffe8c8, 0x202830, 0.22); (bounce as any).isBounce = true; scene.add(bounce); (e as any)._bounce = bounce;
