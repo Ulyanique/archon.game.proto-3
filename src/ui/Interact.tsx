@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SubmitRun } from './Cloud';
 import { useGame } from '@/game/store';
 import { ITEMS, RECIPES, SKILLS, WEAPON_IDS } from '@/game/data';
 import { wearBand, repairCost } from '@/game/durability';
@@ -276,6 +277,7 @@ function DeathView() {
       <div className="text-5xl font-black tracking-[0.3em] text-[#d8452f]">ВЫ ПОГИБЛИ</div>
       <div className="text-sm text-[#7d8a82]">Мир продолжит жить без вас. Он, в сущности, всегда так делал.</div>
       <div className="text-xs text-[#9fb0a6]">{g.character.name} · уровень {g.character.level} · в пути {runTime(engine.playTime)}</div>
+      <SubmitRun outcome="death" />
       <div className="flex flex-col items-stretch gap-1.5">
         {saves.map((s) => (
           <button key={s.slot} onClick={() => engine.startLoad(s.slot)}

@@ -6,6 +6,8 @@ import { useGame, useHud } from './store';
 import { heightAt } from './terrain';
 import { makeSky, Particles } from './gfx';
 import { Combat } from './combat';
+import { PostFX } from './postfx';
+import { onHit, resetRun, run } from './runstats';
 import type { Engine } from './engine';
 import type { Character } from './store';
 
@@ -32,6 +34,7 @@ export class Bootstrap {
     e.renderer.outputColorSpace = THREE.SRGBColorSpace;
     e.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     (e.renderer as any).physicallyCorrectLights = true;
+    try { e.post = new PostFX(e.renderer, e.scene, e.camera); } catch (err) { console.warn('PostFX недоступен', err); e.post = null; }
     e.canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); e.contextLost = true; useHud.setState({ contextLost: true }); });
     e.canvas.addEventListener('webglcontextrestored', () => { e.contextLost = false; useHud.setState({ contextLost: false }); });
     window.addEventListener('resize', () => e.resize());
@@ -91,8 +94,10 @@ export class Bootstrap {
     ctx.hasPerk = (id: string) => useGame.getState().hasPerk(id);
     ctx.critChance = () => 0.03 + useGame.getState().character.special.LCK * 0.012;
     ctx.notify = (t: string, k?: any) => useGame.getState().notify(t, k);
-    ctx.hitMark = (big: boolean, kind?: 'hit' | 'head' | 'kill' | 'armor', critical?: boolean) =>
+    ctx.hitMark = (big: boolean, kind?: 'hit' | 'head' | 'kill' | 'armor', critical?: boolean) => {
+      onHit(kind);
       useHud.setState({ hitMark: big ? 2 : 1, hitKind: kind ?? 'hit', critical: !!critical });
+    };
     ctx.removeProp = (p: any, rec: boolean) => e.removeProp(p, rec);
     ctx.spawnDebris = (pos: THREE.Vector3) => e.spawnDebris(pos);
     ctx.player = { pos: e.curP, eye: e.eye, fwd: e.fwd, alive: true, crouch: false, sprint: false, speed: 0, stealth: 0, flashlight: false };
@@ -105,7 +110,14 @@ export class Bootstrap {
     const e = this.e;
     const s = useGame.getState().settings, q = (Q as any)[s.quality];
     if (!e.renderer) return;
-    e.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pr));
+    this.applyPixelRatio();
+    // постобработка: на «Низком» выключена; MSAA и блум растут с качеством
+    e.usePost = !!e.post && s.postfx && s.quality !== 'low';
+    if (e.post) e.post.configure({
+      samples: s.quality === 'medium' ? 2 : 4,
+      bloom: s.quality === 'medium' ? 0 : s.bloom,
+      grain: s.grain, aberration: s.aberration,
+    });
     e.renderer.shadowMap.enabled = q.shadow > 0;
     // AAA: мягкие тени — радиус зависит от качества
     if (e.sun) {
@@ -124,11 +136,21 @@ export class Bootstrap {
     useHud.setState({ backend: (navigator as any).gpu ? 'WebGL2 (WebGPU доступен — резервный режим)' : 'WebGL2' });
   }
 
+  /** Базовый pixelRatio качества × множитель динамического разрешения. */
+  applyPixelRatio() {
+    const e = this.e;
+    const q = (Q as any)[useGame.getState().settings.quality] ?? Q.medium;
+    const pr = Math.min(window.devicePixelRatio || 1, q.pr) * e.dynScale;
+    e.renderer.setPixelRatio(pr);
+    e.post?.setPixelRatio(pr);
+  }
+
   resize() {
     const e = this.e;
     if (!e.renderer || !e.container) return;
     const w = e.container.clientWidth || window.innerWidth, h = e.container.clientHeight || window.innerHeight;
     e.renderer.setSize(w, h, false);
+    e.post?.setSize(w, h);
     e.camera.aspect = w / h; e.camera.updateProjectionMatrix();
   }
 
@@ -136,7 +158,7 @@ export class Bootstrap {
     const e = this.e;
     const g = useGame.getState();
     const t = e.playerBody?.translation();
-    return { game: { ...g.snapshot(), hp: g.hp, time: g.time }, player: { x: t?.x ?? 0, y: t?.y ?? 0, z: t?.z ?? 0, yaw: e.yaw, pitch: e.pitch, stamina: e.stamina }, ws: ctx.ws, misc: { playTime: e.playTime } };
+    return { game: { ...g.snapshot(), hp: g.hp, time: g.time }, player: { x: t?.x ?? 0, y: t?.y ?? 0, z: t?.z ?? 0, yaw: e.yaw, pitch: e.pitch, stamina: e.stamina }, ws: ctx.ws, misc: { playTime: e.playTime, run: { ...run } } };
   }
 
   async save(slot: string) {
@@ -181,7 +203,7 @@ export class Bootstrap {
     ctx.machinesDisabled = !!ctx.ws.misc.machinesDisabled; ctx.machinesFriendly = !!ctx.ws.misc.machinesFriendly; ctx.turretsOff = !!ctx.ws.misc.turretsOff;
     e.heldProp = null; ctx.heldProp = null; e.alive = true; ctx.player.alive = true;
     e.tact.on = false; e.tact.focus = false; e.tact.overwatch = false; e.reloadT = 0; e.fireT = 0; e.crouched = false; e.halfH = 0.45;
-    e.yaw = load?.player.yaw ?? 0; e.pitch = load?.player.pitch ?? 0; e.stamina = load?.player.stamina ?? 100; e.playTime = load?.misc?.playTime ?? 0;
+    e.yaw = load?.player.yaw ?? 0; e.pitch = load?.player.pitch ?? 0; e.stamina = load?.player.stamina ?? 100; e.playTime = load?.misc?.playTime ?? 0; resetRun(load?.misc?.run);
     const sx = load?.player.x ?? 0, sz = load?.player.z ?? -28;
     let sy = load?.player.y ?? heightAt(sx, sz) + 1.2;
     sy = Math.max(sy, heightAt(sx, sz) + 0.9);

@@ -5,6 +5,7 @@ import { geo, mats, box } from './gfx';
 import { heightAt, lootFor } from './terrain';
 import { ITEMS, type WeaponStats } from './data';
 import { mulberry32 } from './noise';
+import { run as runStats } from './runstats';
 import type { NpcSpec } from './terrain';
 
 export type AType = 'npc' | 'raider' | 'drone' | 'heavy' | 'turret' | 'companion';
@@ -204,6 +205,7 @@ export class Actor {
     if (src === 'player') {
       const kind = this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : this.st.resist > 0.25 && !this.st.machine ? 'armor' : 'hit';
       ctx.hitMark?.(part === 'head' || dealt > 60 || this.hp <= 0, kind, dealt > 60);
+      if (part === 'head' && this.hp <= 0) runStats.headshots++;
       ctx.engine?.hitStopFor?.(this.hp <= 0 ? 'kill' : part === 'head' ? 'head' : 'body');
       if (this.faction === 'friendly') ctx.onCrime?.(this, this.hp <= 0);
       if (this.st.machine) this.provoked = true;

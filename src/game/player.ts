@@ -4,6 +4,7 @@ import { useGame, useHud } from './store';
 import { ITEMS } from './data';
 import { surfaceAt, type Surface } from './terrain';
 import type { Engine } from './engine';
+import { run } from './runstats';
 
 export class Player {
   constructor(private e: Engine) {}
@@ -36,7 +37,7 @@ export class Player {
     const G = useGame.getState();
     const armor = G.equipped.armor ? ITEMS[G.equipped.armor]?.armor ?? 0 : 0;
     const dmg = src === 'fall' || src === 'shock' || src === 'radiation' ? amount : amount * (1 - armor);
-    G.setHp(G.hp - dmg);
+    G.setHp(G.hp - dmg); run.damageTaken += dmg;
     e.hurtT = 1; e.shakeV.set((Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.04, 0);
     let dmgDir: number | null = null;
     if (from) {

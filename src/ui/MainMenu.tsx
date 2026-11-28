@@ -4,7 +4,8 @@ import { engine } from '@/game/engine';
 import { listSaves, deleteSave, type SaveMeta } from '@/game/save';
 import { Btn, Panel } from './kit';
 import { SettingsPanel } from './Panels';
-import keyart from '@/assets/menu-keyart.jpg';
+import { HallPanel, CloudSaves } from './Cloud';
+const keyart = '/menu-keyart.jpg';
 
 function compat() {
   try {
@@ -24,7 +25,7 @@ const EMBERS = Array.from({ length: 14 }, (_, i) => ({
   o: 0.35 + (i * 11 % 5) * 0.13,
 }));
 
-type View = 'main' | 'load' | 'settings' | 'controls' | 'about';
+type View = 'main' | 'load' | 'settings' | 'controls' | 'about' | 'hall';
 
 function MenuBtn({ num, label, primary, onClick, disabled, autoFocus }: {
   num: string; label: string; primary?: boolean; onClick: () => void; disabled?: boolean; autoFocus?: boolean;
@@ -116,7 +117,8 @@ export function MainMenu() {
                 <MenuBtn num="02" label="Продолжить" disabled={!c.webgl2} onClick={() => setView('load')} />
                 <MenuBtn num="03" label="Настройки" onClick={() => setView('settings')} />
                 <MenuBtn num="04" label="Управление" onClick={() => setView('controls')} />
-                <MenuBtn num="05" label="О проекте" onClick={() => setView('about')} />
+                <MenuBtn num="05" label="Зал славы" onClick={() => setView('hall')} />
+                <MenuBtn num="06" label="О проекте" onClick={() => setView('about')} />
               </nav>
               <div className="mt-5 text-[9px] uppercase tracking-[0.3em] text-[#5d6a61]">16 навыков · 12 перков · 2 фракции · 1 пустошь</div>
             </>
@@ -133,8 +135,10 @@ export function MainMenu() {
                   </div>
                 ))}
               </div>
+              <CloudSaves />
             </Panel>
           )}
+          {view === 'hall' && <HallPanel onClose={() => setView('main')} />}
           {view === 'settings' && <div className="mt-6 w-[min(640px,94vw)] max-h-[62vh] overflow-y-auto"><SettingsPanel onClose={() => setView('main')} /></div>}
           {view === 'controls' && (
             <Panel title="Управление" className="mt-6 w-[min(560px,94vw)] max-h-[52vh] overflow-y-auto" right={<button onClick={() => setView('main')} aria-label="Закрыть" className="text-[#7d8a82] hover:text-white">✕</button>}>

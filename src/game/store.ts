@@ -37,9 +37,13 @@ export interface Settings {
   shake: number;
   /** покачивание камеры при ходьбе, 0 — выключено */
   bob: number;
+  /** кинематографичная постобработка (на «Низком» отключена всегда) */
+  postfx: boolean; bloom: number; grain: number; aberration: number;
+  /** динамическое разрешение: держит ~60 FPS, временно снижая чёткость */
+  dynRes: boolean;
 }
 const loadSettings = (): Settings => {
-  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true, shake: 1, bob: 1 };
+  const def: Settings = { quality: 'medium', sens: 1, adsSens: 0.6, invertY: false, fov: 75, master: 0.8, music: 0.6, sfx: 0.8, ambient: 0.7, survival: 'light', minimap: true, compass: true, markers: true, bindings: { ...DEFAULT_BINDINGS }, autosave: true, shake: 1, bob: 1, postfx: true, bloom: 0.5, grain: 0.5, aberration: 0.5, dynRes: true };
   try {
     const raw = localStorage.getItem('archon.settings');
     if (raw) { const p = JSON.parse(raw); return { ...def, ...p, bindings: { ...DEFAULT_BINDINGS, ...(p.bindings || {}) } }; }
@@ -496,7 +500,7 @@ export interface Hud {
   mag: number; reserve: number; weapon: string; interact: string | null; interactLocked: boolean; threat: number; aim: boolean;
   yaw: number; px: number; pz: number; py: number; tactical: boolean; ap: number; maxAp: number; phase: 'player' | 'enemy';
   targets: HudTarget[]; locked: boolean; hitMark: number; /** what the last shot did: plain hit, head, kill or armour */ hitKind: HitKind; critical: boolean; reloading: boolean; flash: boolean; area: string; markers: { x: number; z: number; label: string; kind: string }[];
-  enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; held: string | null; speed: number; hurt: number; contextLost: boolean;
+  enemies: { x: number; z: number }[]; fps: number; chunks: number; bodies: number; backend: string; renderScale: number; photo: boolean; held: string | null; speed: number; hurt: number; contextLost: boolean;
   stamina: number; awareness: number; hurtDir: number | null;
   /** Рентгены в секунду в текущей точке (0 — чисто); для дозиметра HUD. */
   radRate: number;
@@ -509,7 +513,7 @@ export interface Hud {
 export const useHud = create<Hud>(() => ({
   mag: 0, reserve: 0, weapon: '', interact: null, interactLocked: false, threat: 0, aim: false, yaw: 0, px: 0, pz: 0, py: 0, tactical: false, ap: 0,
   maxAp: 0, phase: 'player', targets: [], locked: false, hitMark: 0, hitKind: 'hit', critical: false, reloading: false, flash: false, area: '', markers: [], enemies: [], fps: 0, chunks: 0, bodies: 0,
-  backend: 'WebGL2', held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null, radRate: 0, focus: false, overwatch: false, covers: [],
+  backend: 'WebGL2', renderScale: 1, photo: false, held: null, speed: 0, hurt: 0, contextLost: false, stamina: 100, awareness: 0, hurtDir: null, radRate: 0, focus: false, overwatch: false, covers: [],
 }));
 
 export const isUiOpen = () => {

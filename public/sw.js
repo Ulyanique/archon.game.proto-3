@@ -1,7 +1,6 @@
 // Service worker ARCHON: офлайн-кэш игровых ресурсов.
-// Навигация — network-first: сборка одностраничная (vite-plugin-singlefile кладёт весь код в index.html),
-// поэтому cache-first на документе означал бы, что игрок всегда запускает предыдущую версию игры.
-const CACHE = 'archon-v3';
+// Навигация — network-first, чтобы обновления игры доезжали сразу; /_next/static (хэшированные) — cache-first.
+const CACHE = 'archon-v4';
 self.addEventListener('install', (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './manifest.webmanifest', './icon.svg']).catch(() => {})));
@@ -24,6 +23,8 @@ const cachePut = (req, res) => {
 self.addEventListener('fetch', (e) => {
   const r = e.request;
   if (r.method !== 'GET' || !r.url.startsWith(self.location.origin)) return;
+  // API (Зал славы, облако) — только сеть, никогда из кэша
+  if (new URL(r.url).pathname.startsWith('/api/')) return;
   const isDocument = r.mode === 'navigate' || r.destination === 'document';
   if (isDocument) {
     // сеть в приоритете, кэш — только офлайн-фолбэк

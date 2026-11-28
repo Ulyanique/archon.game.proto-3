@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CloudSaves, SubmitRun } from './Cloud';
 import { useGame, useHud, BIND_LABELS, DEFAULT_BINDINGS, type Panel as PanelId } from '@/game/store';
 import { ITEMS, PERKS, SKILLS, SPECIAL_INFO, SPECIAL_KEYS, FACTIONS, repTitle, xpForLevel, type ItemCat, type FactionKey } from '@/game/data';
 import { CODEX, questTitle, questDesc, questCat } from '@/game/content';
@@ -378,8 +379,14 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
       <div className="space-y-2.5">
         <div className="text-[11px] uppercase tracking-widest text-[#e3a23c]">Графика</div>
         <div className="flex gap-1.5">{(['low', 'medium', 'high', 'ultra'] as const).map((q) => <Btn key={q} variant={s.quality === q ? 'amber' : 'default'} onClick={() => up({ quality: q })}>{{ low: 'Низкое', medium: 'Среднее', high: 'Высокое', ultra: 'Ультра' }[q]}</Btn>)}</div>
-        <div className="text-[10px] text-[#7d8a82]">Качество влияет на тени, дальность прорисовки и разрешение. Сглаживание применяется при следующем запуске.</div>
+        <div className="text-[10px] text-[#7d8a82]">Качество влияет на тени, дальность прорисовки, MSAA и разрешение. «Низкое» отключает постобработку.</div>
         <Slider l="Поле зрения" v={s.fov} min={60} max={110} step={1} onChange={(n) => up({ fov: n })} />
+        <div className="text-[11px] uppercase tracking-widest text-[#e3a23c]">Кинематографичная картинка</div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={s.postfx} onChange={(e) => up({ postfx: e.target.checked })} />Постобработка (HDR, цветокор, виньетка)</label>
+        <Slider l="Свечение (bloom)" v={s.bloom} min={0} max={1} step={0.05} onChange={(n) => up({ bloom: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
+        <Slider l="Плёночное зерно" v={s.grain} min={0} max={1} step={0.05} onChange={(n) => up({ grain: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
+        <Slider l="Хром. аберрация" v={s.aberration} min={0} max={1} step={0.05} onChange={(n) => up({ aberration: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={s.dynRes} onChange={(e) => up({ dynRes: e.target.checked })} />Динамическое разрешение (держит ~60 FPS)</label>
         <div className="text-[11px] uppercase tracking-widest text-[#e3a23c]">Мышь</div>
         <Slider l="Чувствительность" v={s.sens} min={0.2} max={3} step={0.05} onChange={(n) => up({ sens: n })} fmt={(n) => n.toFixed(2)} />
         <Slider l="При прицеливании" v={s.adsSens} min={0.2} max={2} step={0.05} onChange={(n) => up({ adsSens: n })} fmt={(n) => n.toFixed(2)} />
@@ -394,7 +401,7 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
         <Slider l="Тряска камеры" v={s.shake} min={0} max={1} step={0.1} onChange={(n) => up({ shake: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
         <Slider l="Покачивание при ходьбе" v={s.bob} min={0} max={1} step={0.1} onChange={(n) => up({ bob: n })} fmt={(n) => (n === 0 ? 'выкл' : `${Math.round(n * 100)}%`)} />
         {(['minimap', 'compass', 'markers', 'autosave'] as const).map((k) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={s[k]} onChange={(e) => up({ [k]: e.target.checked } as any)} />{{ minimap: 'Мини-карта', compass: 'Компас', markers: 'Маркеры заданий', autosave: 'Автосохранение' }[k]}</label>)}
-        <div className="border border-[#1d2420] p-2 text-[10px] leading-4 text-[#7d8a82]">Облачная синхронизация (Supabase): не настроена — игра полностью локальная, сохранения в IndexedDB с контрольными суммами и резервной копией.</div>
+        <div className="border border-[#1d2420] p-2 text-[10px] leading-4 text-[#7d8a82]">Сохранения хранятся локально (IndexedDB, контрольные суммы, резервная копия). Облачные копии и Зал славы — через PostgreSQL: «Продолжить» в главном меню или «Пауза → Облако».</div>
       </div>
       <div>
         <div className="mb-2 text-[11px] uppercase tracking-widest text-[#e3a23c]">Управление (клик — переназначить)</div>
@@ -411,7 +418,7 @@ export function SettingsPanel({ onClose }: { onClose?: () => void }) {
 }
 
 function PauseMenu() {
-  const g = useGame(); const [view, setView] = useState<'main' | 'save' | 'settings'>('main');
+  const g = useGame(); const [view, setView] = useState<'main' | 'save' | 'settings' | 'cloud'>('main');
   const [msg, setMsg] = useState('');
   const doSave = async (slot: string) => { const ok = await engine.save(slot); setMsg(ok ? 'Сохранено' : 'Ошибка сохранения'); };
   return (
@@ -422,7 +429,9 @@ function PauseMenu() {
             <div className="flex flex-col gap-2">
               <Btn variant="amber" onClick={() => g.closeUi()}>Продолжить</Btn>
               <Btn onClick={() => setView('save')}>Сохранить игру</Btn>
+              <Btn onClick={() => setView('cloud')}>☁ Облако и Зал славы</Btn>
               <Btn onClick={() => setView('settings')}>Настройки</Btn>
+              <Btn onClick={() => { engine.photoMode(); }}>📷 Фоторежим (F10)</Btn>
               <Btn onClick={() => { engine.save('auto'); engine.stop(); g.closeUi(); g.setPhase('menu'); }}>Выйти в главное меню</Btn>
               <div className="mt-2 text-center text-[10px] text-[#7d8a82]">{useHud.getState().backend} · Автосохранение: {g.settings.autosave ? 'вкл.' : 'выкл.'}</div>
             </div>
@@ -431,6 +440,14 @@ function PauseMenu() {
         {view === 'save' && (
           <Panel title="Сохранение" right={<button onClick={() => setView('main')}>✕</button>}>
             <div className="flex flex-col gap-2">{['slot1', 'slot2', 'slot3'].map((s, i) => <Btn key={s} onClick={() => doSave(s)}>Слот {i + 1}</Btn>)}<div className="text-center text-xs text-[#5fd9a0]">{msg}</div></div>
+          </Panel>
+        )}
+        {view === 'cloud' && (
+          <Panel title="Облако и Зал славы" right={<button onClick={() => setView('main')}>✕</button>}>
+            <div className="max-h-[60vh] overflow-y-auto">
+              <SubmitRun outcome="retired" />
+              <CloudSaves />
+            </div>
           </Panel>
         )}
         {view === 'settings' && <div className="w-[680px] max-w-[94vw] -translate-x-[110px]"><SettingsPanel onClose={() => setView('main')} /></div>}

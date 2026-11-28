@@ -16,6 +16,7 @@ import { Interaction } from './interaction';
 import { Movement } from './movement';
 import { WorldBridge } from './world-bridge';
 import { Visual } from './visual';
+import type { PostFX } from './postfx';
 import { Bootstrap } from './bootstrap';
 import { Input } from './input';
 import { Loop } from './loop';
@@ -51,6 +52,12 @@ export class Engine {
   autosaveT = 0; playTime = 0; survT = 0; lampT = 0; skyT = 0; safetyT = 0; radHurtT = 0; dustT = 0; contextLost = false; shakeV = V(); procT = 0;
   /** микро-замедление времени на попадании: главный источник «дорогого» ощущения стрельбы */
   hitStop = 0;
+  /** постобработка (null на «Низком» качестве или пока не создана) */
+  post: PostFX | null = null; usePost = false;
+  /** динамическое разрешение: множитель pixelRatio и счётчики гистерезиса */
+  dynScale = 1; dynT = 0; dynGood = 0;
+  /** запрос снимка экрана: сохраняется сразу после следующего кадра */
+  shotReq = false;
 
   constructor() {
     bus.on('door:unlock', (id: string) => { const d = ctx.doors.get(id); if (d) { d.unlock(); d.toggle(true); } });
@@ -157,6 +164,10 @@ export class Engine {
   hitStopFor(kind: 'body' | 'head' | 'kill' | 'explosion') { return this.player.hitStopFor(kind); }
   damagePlayer(amount: number, src: string, from?: THREE.Vector3) { return this.player.damagePlayer(amount, src, from); }
   die() { return this.player.die(); }
+
+  /** Фоторежим: скрывает HUD (F10), снимок экрана — F9. */
+  photoMode() { const h = useHud.getState(); if (!h.photo) useGame.getState().closeUi(); useHud.setState({ photo: !h.photo }); }
+  screenshot() { this.shotReq = true; useGame.getState().notify('Снимок сохранён', 'good'); }
 
   hudT2 = 0; sunDirV = V(0.5, 0.7, 0.3);
 

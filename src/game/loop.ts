@@ -53,7 +53,62 @@ export class Loop {
     e.alpha = e.acc / STEP;
     if (dt > 0) this.simFrame(dt);
     e.vis.visual(real, dt);
-    e.renderer.render(e.scene, e.camera);
+    this.render(real);
+    this.adaptResolution(real);
+  }
+
+  /** Кадр: через постобработку, если включена, иначе напрямую. После — снимок экрана по запросу. */
+  render(real: number) {
+    const e = this.e;
+    if (e.post && e.usePost) {
+      const G = useGame.getState();
+      const maxHp = Math.max(1, G.maxHp());
+      const punch = Math.max(e.hitStop > 0 ? 0.65 : 0, Math.min(1, e.combat.shake * 0.9), Math.min(0.5, e.kick * 0.12));
+      e.post.render(real, {
+        hurt: Math.min(1, e.hurtT),
+        lowHp: e.alive ? Math.max(0, Math.min(1, (0.45 - G.hp / maxHp) / 0.45)) : 1,
+        rad: Math.max(0, Math.min(1, (G.rad - 20) / 80)),
+        night: Math.max(0, Math.min(1, ctx.night ?? 0)),
+        speed: e.sprinting && e.grounded ? Math.min(1, e.speedNow / 8) : 0,
+        aim: e.aimT,
+        tact: e.tact.on,
+        punch,
+        indoor: e.curArea?.kind === 'bunker' || e.curArea?.kind === 'vault',
+      });
+    } else {
+      e.renderer.render(e.scene, e.camera);
+    }
+    if (e.shotReq) {
+      e.shotReq = false;
+      try {
+        e.canvas.toBlob((b) => {
+          if (!b) return;
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(b);
+          a.download = `archon-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        }, 'image/png');
+      } catch (err) { console.warn('Снимок не удался', err); }
+    }
+  }
+
+  /** Динамическое разрешение: быстро снижаем при просадке, медленно возвращаем при запасе. */
+  adaptResolution(real: number) {
+    const e = this.e;
+    if (!useGame.getState().settings.dynRes) {
+      if (e.dynScale !== 1) { e.dynScale = 1; e.bootstrap.applyPixelRatio(); e.resize(); }
+      return;
+    }
+    e.dynT += real;
+    if (e.dynT < 2 || e.fpsShown === 0) return;
+    e.dynT = 0;
+    let next = e.dynScale;
+    if (e.fpsShown < 38) { next = Math.max(0.6, e.dynScale - 0.1); e.dynGood = 0; }
+    else if (e.fpsShown >= 57 && e.dynScale < 1) { if (++e.dynGood >= 3) { next = Math.min(1, e.dynScale + 0.1); e.dynGood = 0; } }
+    else e.dynGood = 0;
+    next = Math.round(next * 10) / 10;
+    if (next !== e.dynScale) { e.dynScale = next; e.bootstrap.applyPixelRatio(); e.resize(); useHud.setState({ renderScale: next }); }
   }
 
   simFrame(dt: number) {
