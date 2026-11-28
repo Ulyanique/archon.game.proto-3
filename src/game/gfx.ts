@@ -133,11 +133,14 @@ export function makeFoliageSpec(count: number, seeded: () => number) {
 }
 
 export const mats = {
-  terrain: (() => { const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, transparent: false }), 0.065, 1.05, 0, 0); m.envMapIntensity = 0.25; return m; })(),
-  concrete: std(0xaeb0a8, 0.90, 0.04, 0.20, 1.45, 0.42),
-  concreteDark: std(0x3a3e42, 0.92, 0.07, 0.20, 1.40, 0.44),
-  metal: std(0x4e525a, 0.38, 0.82, 0.32, 0.55, 0.90),
-  rust: std(0x8b4a2e, 0.85, 0.32, 0.26, 1.30, 0.30, 0.85),
+  terrain: (() => {
+    const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, transparent: false }), 0.065, 0.62, 0, 0);
+    m.envMapIntensity = 0.28; return m;
+  })(),
+  concrete: std(0xaeb0a8, 0.90, 0.04, 0.20, 1.15, 0.32),
+  concreteDark: std(0x3a3e42, 0.92, 0.07, 0.20, 1.10, 0.34),
+  metal: std(0x4e525a, 0.38, 0.82, 0.32, 0.55, 0.55),
+  rust: std(0x8b4a2e, 0.85, 0.32, 0.26, 1.10, 0.24, 0.65),
   amber: std(0xc47a18, 0.62, 0.28, 0.28, 0.40, 0, 0),
   green: std(0x4a6b4e, 0.80, 0.16, 0.26, 0.45, 0.36),
   wood: std(0x7a5e3a, 0.86, 0.06, 0.42, 0.60, 0.62),

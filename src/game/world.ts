@@ -56,7 +56,7 @@ function buildingBoxes(b: BuildingSpec, y: number): SBox[] {
   return out;
 }
 
-const PALETTE = { dust: new THREE.Color(0x7a7868), dark: new THREE.Color(0x2e3330), moss: new THREE.Color(0x3d5a35), rust: new THREE.Color(0x8a5a38), plate: new THREE.Color(0x8a8d85) };
+const PALETTE = { dust: new THREE.Color(0x8c8678), dark: new THREE.Color(0x363b35), moss: new THREE.Color(0x4d6744), rust: new THREE.Color(0x8a5a38), plate: new THREE.Color(0x9aa0a0) };
 const _c = new THREE.Color();
 
 export class Chunk {
@@ -115,30 +115,34 @@ export class Chunk {
     }
     this.terrainVerts = pos; this.terrainIdx = idx;
     {
-      // трава крест: 60 позиций ×2 плоскости, в поселении 0.35 плотность, без доп. светов
-      const g2 = new THREE.PlaneGeometry(0.38, 0.62);
-      const m2 = new THREE.MeshStandardMaterial({ color: 0x6b6e5a, side: THREE.DoubleSide, transparent: true, alphaTest: 0.45, roughness: 1, metalness: 0 });
-      const N = 60;
+      // AAA трава: 120 позиций ×3 плоскости-звезда (60°), плотность вне города 0.9, цвето-вариация
+      const g2 = new THREE.PlaneGeometry(0.32, 0.58);
+      const m2 = new THREE.MeshStandardMaterial({ color: 0x7a7d5e, side: THREE.DoubleSide, alphaTest: 0.45, roughness: 1, metalness: 0 });
+      const m2dry = new THREE.MeshStandardMaterial({ color: 0x8a7a5a, side: THREE.DoubleSide, alphaTest: 0.45, roughness: 1, metalness: 0 });
+      const N = 120;
       const imA = new THREE.InstancedMesh(g2, m2, N);
-      const imB = new THREE.InstancedMesh(g2, m2, N);
+      const imB = new THREE.InstancedMesh(g2, m2dry, N);
+      const imC = new THREE.InstancedMesh(g2, m2, N);
       const m4 = new THREE.Matrix4(), rng = mulberry32(hash2(this.cx, this.cz, 7) * 1e9);
-      let nA = 0, nB = 0;
+      let nA = 0, nB = 0, nC = 0;
       for (let i = 0; i < N; i++) {
         const x = this.cx * CHUNK + rng() * CHUNK, z = this.cz * CHUNK + rng() * CHUNK;
         const y = heightAt(x, z);
-        let inTown = false; for (const a of this.areas) if (Math.hypot(x - a.x, z - a.z) < a.flat * 0.85) { inTown = true; break; }
-        if (inTown && rng() > 0.35) continue;
-        const ry = rng() * Math.PI * 2; const s = 0.6 + rng() * 0.5;
-        m4.makeRotationY(ry); m4.scale(new THREE.Vector3(s, 0.7 + rng() * 0.4, 1)); m4.setPosition(x - this.cx * CHUNK, y + 0.28, z - this.cz * CHUNK);
-        imA.setMatrixAt(nA++, m4);
-        const mB = new THREE.Matrix4().makeRotationY(ry + Math.PI / 2); mB.scale(new THREE.Vector3(s, 0.7 + rng() * 0.4, 1)); mB.setPosition(x - this.cx * CHUNK, y + 0.28, z - this.cz * CHUNK);
-        imB.setMatrixAt(nB++, mB);
+        let inTown = false; for (const a of this.areas) if (Math.hypot(x - a.x, z - a.z) < a.flat * 0.9) { inTown = true; break; }
+        if (inTown && rng() > 0.85) continue;
+        if (!inTown && rng() > 0.92) continue; // вне города почти всё оставляем
+        const ry = rng() * Math.PI * 2; const s = 0.75 + rng() * 0.55;
+        const hS = 0.65 + rng() * 0.45;
+        m4.makeRotationY(ry); m4.scale(new THREE.Vector3(s, hS, 1)); m4.setPosition(x - this.cx * CHUNK, y + 0.22 * hS, z - this.cz * CHUNK);
+        if (i % 3 === 0) imA.setMatrixAt(nA++, m4);
+        else if (i % 3 === 1) { const mB = new THREE.Matrix4().makeRotationY(ry + Math.PI / 3); mB.scale(new THREE.Vector3(s, hS, 1)); mB.setPosition(x - this.cx * CHUNK, y + 0.22 * hS, z - this.cz * CHUNK); imB.setMatrixAt(nB++, mB); }
+        else { const mC = new THREE.Matrix4().makeRotationY(ry + Math.PI * 0.66); mC.scale(new THREE.Vector3(s, hS, 1)); mC.setPosition(x - this.cx * CHUNK, y + 0.22 * hS, z - this.cz * CHUNK); imC.setMatrixAt(nC++, mC); }
       }
-      imA.count = nA; imB.count = nB;
-      imA.instanceMatrix.needsUpdate = true; imB.instanceMatrix.needsUpdate = true;
-      imA.frustumCulled = imB.frustumCulled = false;
-      this.group.add(imA); this.group.add(imB);
-      this.foliage.push(imA, imB);
+      imA.count = nA; imB.count = nB; imC.count = nC;
+      imA.instanceMatrix.needsUpdate = true; imB.instanceMatrix.needsUpdate = true; imC.instanceMatrix.needsUpdate = true;
+      imA.frustumCulled = imB.frustumCulled = imC.frustumCulled = false;
+      this.group.add(imA); this.group.add(imB); this.group.add(imC);
+      this.foliage.push(imA, imB, imC);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));

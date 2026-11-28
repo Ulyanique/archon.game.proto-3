@@ -146,9 +146,10 @@ export class Visual {
     e.scene.environmentIntensity = 0.14 + (1 - s.night) * 0.32;
     const base = (e.scene.fog as THREE.Fog);
     const q2 = Q[useGame.getState().settings.quality];
-    // AAA: дальность тумана больше днём, короче ночью/в бункере
-    const nightFade = s.night * 0.18;
-    base.near = q2.R * 14 * (1 - nightFade * 0.5); base.far = q2.R * 72 * 0.96 * (1 - nightFade);
+    // AAA: дальний туман — днём почти прозрачный, ночью гуще
+    const nightFade = s.night * 0.22;
+    base.near = q2.R * 18 * (1 - nightFade * 0.4); base.far = q2.R * 86 * 0.98 * (1 - nightFade);
+    base.color.copy(s.hor).multiplyScalar(1.04);
   }
 
   lampMode(areaId: string): 'on' | 'emerg' | 'off' {

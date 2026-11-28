@@ -320,20 +320,27 @@ export function chunkSpec(cx: number, cz: number): ChunkSpec {
       spec.decor.push({ t: 'pod', x: px, y: heightAt(px, pz) + s * 0.3, z: pz, sx: s, sy: s * 1.4, sz: s, ry: rng() * 6, solid: false });
     }
   }
-  // деревья и кусты — лес биомом, инстансы без теней
+  // AAA растительность: лес биомом + поляна — плотность в 2× выше, кластеры, не одиночки
   const forestN = fbm(x0 * 0.008, z0 * 0.008, 2) * 0.5 + 0.5;
-  const baseCount = nearArea(x0 + 32, z0 + 32, 32) ? 4 : 5 + Math.floor(forestN * 3); // 5..8 в лесу (было 16)
+  const baseCount = nearArea(x0 + 32, z0 + 32, 32) ? 6 : 8 + Math.floor(forestN * 6); // 8..14
   for (let k = 0; k < baseCount; k++) {
     const x = x0 + rng() * CHUNK, z = z0 + rng() * CHUNK;
-    const s = 0.7 + rng() * 1.05;
-    if (nearArea(x, z, 6) && rng() < 0.65) continue;
-    const t: DecorSpec['t'] = rng() < 0.5 ? 'tree' : 'bush';
+    const s = 0.75 + rng() * 0.9;
+    if (nearArea(x, z, 6) && rng() < 0.35) continue; // в городе реже, но не исчезает
+    const t: DecorSpec['t'] = rng() < 0.52 ? 'tree' : 'bush';
     spec.decor.push({ t, x, y: heightAt(x, z), z, sx: s, sy: s, sz: s, ry: rng() * 6.28, solid: t === 'tree' });
+    // кластер — вокруг дерева 1-2 куста
+    if (t === 'tree' && rng() < 0.45) {
+      for (let j = 0; j < 1 + Math.floor(rng() * 2); j++) {
+        const ox = x + (rng() - 0.5) * 6, oz = z + (rng() - 0.5) * 6;
+        spec.decor.push({ t: 'bush', x: ox, y: heightAt(ox, oz), z: oz, sx: 0.55 + rng() * 0.45, sy: 0.55 + rng() * 0.45, sz: 0.55 + rng() * 0.45, ry: rng() * 6.28, solid: false });
+      }
+    }
   }
-  // мелкий щебень/неровный мир — 10-14 мелких камней, всегда без физики и теней
-  for (let k = 0; k < 10 + Math.floor(rng() * 5); k++) {
+  // AAA мусор/щебень — 18-24 мелких камня + пятна травы, всегда без физики
+  for (let k = 0; k < 18 + Math.floor(rng() * 7); k++) {
     const x = x0 + rng() * CHUNK, z = z0 + rng() * CHUNK;
-    const s = 0.18 + rng() * 0.28;
+    const s = 0.18 + rng() * 0.30;
     spec.decor.push({ t: 'debris', x, y: heightAt(x, z) + 0.02, z, sx: s, sy: s * 0.6, sz: s, ry: rng() * 6.28, solid: false });
   }
   if (rng() < 0.14) {

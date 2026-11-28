@@ -69,7 +69,7 @@ export class Bootstrap {
       scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environmentIntensity = 0.65;
     } catch (err) { console.warn('Environment map unavailable', err); }
-    scene.fog = new THREE.Fog(0x8ea0b4, 90, 560);
+    scene.fog = new THREE.Fog(0xa8becf, 140, 720);
     e.sky = makeSky(); scene.add(e.sky);
     e.sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
     e.sun.castShadow = true; e.sun.shadow.camera.near = 0.5; e.sun.shadow.camera.far = 320;
