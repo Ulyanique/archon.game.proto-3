@@ -102,7 +102,9 @@ export class Chunk {
         const w = 1 - smoothstep(a.flat * 0.85, a.flat * 1.15, d);
         if (w > 0) _c.lerp(PALETTE.plate, w * 0.55);
       }
-      const v = 0.85 + hash2(Math.round(wx), Math.round(wz), 4) * 0.2;
+      const v = 0.88 + hash2(Math.round(wx), Math.round(wz), 4) * 0.18;
+      const micro = (Math.sin(wx * 0.35) + Math.cos(wz * 0.42)) * 0.03;
+      _c.offsetHSL(0, 0, micro);
       col[vi * 3] = _c.r * v; col[vi * 3 + 1] = _c.g * v; col[vi * 3 + 2] = _c.b * v;
     }
     const idx = new Uint32Array(SEG * SEG * 6);

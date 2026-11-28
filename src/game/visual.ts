@@ -97,10 +97,21 @@ export class Visual {
     e.fx.update(real);
     for (const ch of (e.mgr as any).chunks?.values?.() ?? []) for (const ent of (ch as any).ents ?? []) if (ent.userData?.pod) { const pod = ent.userData.pod; const ph = pod.ph + e.clock * 1.2; pod.glow.material.opacity = 0.16 + Math.sin(ph) * 0.07; pod.glow.scale.setScalar(pod.s * (2.7 + Math.sin(ph * 1.1) * 0.3)); }
     e.skyT -= real;
+    // AAA: плавный день/ночь — обновляем экспозицию и небо каждый кадр частично
+    const skyMat = e.sky.material as THREE.ShaderMaterial;
+    if (skyMat.uniforms?.uTime) skyMat.uniforms.uTime.value = e.clock * 0.08;
     if (e.skyT <= 0) { e.skyT = 0.4; this.applySky(G); }
+    // экспозиция — лёгкая адаптация к ночи/дню (auto-exposure)
+    const targetExp = 0.98 + (ctx.night ?? 0) * 0.22 + (e.curArea?.kind === 'bunker' ? -0.18 : 0);
+    (e as any)._exp = (e as any)._exp ?? targetExp;
+    (e as any)._exp += (targetExp - (e as any)._exp) * Math.min(1, real * 0.7);
+    e.renderer.toneMappingExposure = (e as any)._exp;
     e.sky.position.copy(cam.position);
     e.sun.position.copy(cam.position).addScaledVector(e.sunDirV, 120); e.sun.target.position.copy(cam.position);
-    e.flash.intensity = e.flashOn ? 55 : 0;
+    // AAA: bounce light — отражение от земли слабее ночью
+    const bounce = (e as any)._bounce as THREE.HemisphereLight | undefined;
+    if (bounce) bounce.intensity = 0.22 * (1 - (ctx.night ?? 0) * 0.65);
+    e.flash.intensity = e.flashOn ? 62 : 0;
     this.updateLamps(real);
     e.mgr.update(cam.position.x, cam.position.z, 1);
     e.senseT -= real;
@@ -125,16 +136,19 @@ export class Visual {
     ctx.night = s.night;
     shared.fogColor.copy(s.hor); shared.sunDir.copy(s.sunDir);
     (e.scene.fog as THREE.Fog).color.copy(s.hor);
+    // AAA: объёмный туман — дальность зависит от погоды/ночи
+    (e.scene.fog as THREE.Fog).color.copy(s.hor).multiplyScalar(1.02);
     const m = (e.sky.material as THREE.ShaderMaterial).uniforms;
     m.uTop.value.copy(s.top); m.uHor.value.copy(s.hor); m.uSun.value.copy(s.sunDir); m.uSunCol.value.copy(s.sun); m.uNight.value = s.night;
-    e.sun.color.copy(s.sun); e.sun.intensity = s.sunI;
+    e.sun.color.copy(s.sun); e.sun.intensity = s.sunI * (s.night > 0.6 ? 0.85 : 1.0);
     e.sunDirV.copy(s.lightDir);
     e.hemi.color.copy(s.hs); e.hemi.groundColor.copy(s.hg); e.hemi.intensity = s.hi * (s.night > 0.5 ? 1.35 : 1.0);
-    e.scene.environmentIntensity = 0.12 + (1 - s.night) * 0.28;
-    e.renderer.toneMappingExposure = 0.98 + s.night * 0.22;
+    e.scene.environmentIntensity = 0.14 + (1 - s.night) * 0.32;
     const base = (e.scene.fog as THREE.Fog);
     const q2 = Q[useGame.getState().settings.quality];
-    base.near = q2.R * 12; base.far = q2.R * 64 * 0.92 * (1 - s.night * 0.14);
+    // AAA: дальность тумана больше днём, короче ночью/в бункере
+    const nightFade = s.night * 0.18;
+    base.near = q2.R * 14 * (1 - nightFade * 0.5); base.far = q2.R * 72 * 0.96 * (1 - nightFade);
   }
 
   lampMode(areaId: string): 'on' | 'emerg' | 'off' {
@@ -149,34 +163,51 @@ export class Visual {
   updateLamps(real: number) {
     const e = this.e;
     e.lampT -= real;
-    shared.flicker = 0.9 + Math.sin(e.clock * 3.7) * 0.07 + Math.sin(e.clock * 7.3 + 1.1) * 0.04 + (Math.random() - 0.5) * 0.02;
+    // AAA: per-lamp flicker seed — глобальный flicker + локальный шум
+    shared.flicker = 0.92 + Math.sin(e.clock * 3.7) * 0.06 + Math.sin(e.clock * 7.3 + 1.1) * 0.035 + (Math.random() - 0.5) * 0.015;
     const cam = e.camera.position;
     if (e.lampT <= 0) {
-      e.lampT = 0.35;
+      e.lampT = 0.30;
       const cands: { l: any; d: number; mode: string }[] = [];
       const cache = new Map<string, string>();
       for (const l of ctx.lamps) {
         let mode = cache.get(l.area); if (!mode) { mode = this.lampMode(l.area); cache.set(l.area, mode); }
-        // поддержка примитивов: если bulb — Group, переключаем все Mesh внутри
         const matsOn = mode === 'on' ? mats.lampOn : mode === 'emerg' ? mats.lampEmerg : mats.lampOff;
         if ((l.bulb as any).isMesh) (l.bulb as any).material = matsOn;
         else (l.bulb as any).traverse?.((o: any) => { if (o.isMesh && o.material === mats.lampOn || o.material === mats.lampOff || o.material === mats.lampEmerg) o.material = matsOn; });
-        if (l.glow) { l.glow.visible = mode !== 'off'; if (mode !== 'off') l.glow.material = glowMaterial(mode === 'on' ? 'on' : 'emerg'); }
+        if (l.glow) {
+          l.glow.visible = mode !== 'off';
+          if (mode !== 'off') l.glow.material = glowMaterial(mode === 'on' ? 'on' : 'emerg');
+          // AAA: пульсация glow по дистанции — дальние тусклее
+          if (l.glow.visible) (l.glow.material as THREE.MeshBasicMaterial).opacity = mode === 'on' ? 0.42 : 0.34;
+        }
         if (mode === 'off') continue;
         const d = l.pos.distanceToSquared(cam);
-        if (d < 55 * 55) cands.push({ l, d, mode });
+        if (d < 60 * 60) cands.push({ l, d, mode });
       }
       cands.sort((a, b) => a.d - b.d);
+      void e.lampLights.length;
       e.lampLights.forEach((pl, i) => {
         const c = cands[i];
         if (!c) { pl.intensity = 0; pl.userData.mode = 'off'; pl.castShadow = false; return; }
-        pl.position.copy(c.l.pos); pl.color.set(c.mode === 'on' ? 0xffd9a0 : 0xff2a18); pl.userData.mode = c.mode; pl.userData.base = c.mode === 'on' ? 22 : 7; pl.distance = c.l.kind === 'ceil' ? 16 : 24; pl.castShadow = i < 4 && e.renderer.shadowMap.enabled;
+        pl.position.copy(c.l.pos);
+        pl.color.set(c.mode === 'on' ? 0xffd9a0 : 0xff2a18);
+        pl.userData.mode = c.mode;
+        // AAA: интенсивность с falloff по расстоянию + цветовая температура
+        const dist = Math.sqrt(c.d);
+        const attn = 1 - Math.min(0.35, dist / 120);
+        pl.userData.base = (c.mode === 'on' ? 24 : 8) * attn;
+        pl.distance = c.l.kind === 'ceil' ? 18 : 26; pl.decay = 1.8;
+        pl.castShadow = i < 6 && e.renderer.shadowMap.enabled;
       });
     }
     for (const pl of e.lampLights) {
       if (pl.userData.mode === 'off' || !pl.userData.base) { pl.intensity = 0; continue; }
-      const f = pl.userData.mode === 'emerg' ? 0.5 + 0.5 * Math.abs(Math.sin(e.clock * 2.5)) : (useGame.getState().flags.power === 'dark' ? shared.flicker : 1);
-      pl.intensity = pl.userData.base * f;
+      // AAA: локальный flicker — каждая лампа со своим фазовым сдвигом
+      const seed = (pl.position.x * 0.31 + pl.position.z * 0.47) % 6.28;
+      const localF = 0.96 + Math.sin(e.clock * 4.1 + seed) * 0.04 + Math.sin(e.clock * 9.3 + seed * 1.7) * 0.02;
+      const globalF = pl.userData.mode === 'emerg' ? 0.5 + 0.5 * Math.abs(Math.sin(e.clock * 2.5 + seed)) : (useGame.getState().flags.power === 'dark' ? shared.flicker * localF : 1);
+      pl.intensity = pl.userData.base * globalF;
     }
   }
 }

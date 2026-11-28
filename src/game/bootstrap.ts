@@ -28,7 +28,9 @@ export class Bootstrap {
     e.canvas.style.cssText = 'width:100%;height:100%;display:block';
     container.appendChild(e.canvas);
     e.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    e.renderer.shadowMap.type = THREE.PCFShadowMap;
+    e.renderer.toneMappingExposure = 1.02;
+    e.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    (e.renderer as any).physicallyCorrectLights = true;
     e.canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); e.contextLost = true; useHud.setState({ contextLost: true }); });
     e.canvas.addEventListener('webglcontextrestored', () => { e.contextLost = false; useHud.setState({ contextLost: false }); });
     window.addEventListener('resize', () => e.resize());
@@ -67,18 +69,20 @@ export class Bootstrap {
       scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environmentIntensity = 0.65;
     } catch (err) { console.warn('Environment map unavailable', err); }
-    scene.fog = new THREE.Fog(0x8ea0b4, 70, 420);
+    scene.fog = new THREE.Fog(0x8ea0b4, 90, 560);
     e.sky = makeSky(); scene.add(e.sky);
-    e.sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
-    e.sun.castShadow = true; e.sun.shadow.camera.near = 1; e.sun.shadow.camera.far = 260;
-    const sc = e.sun.shadow.camera; sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55;
-    e.sun.shadow.bias = -0.0004; e.sun.shadow.normalBias = 0.04;
+    e.sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+    e.sun.castShadow = true; e.sun.shadow.camera.near = 0.5; e.sun.shadow.camera.far = 320;
+    const sc = e.sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70;
+    e.sun.shadow.bias = -0.00035; e.sun.shadow.normalBias = 0.035; e.sun.shadow.radius = 3.5; (e.sun.shadow as any).blurSamples = 8;
     scene.add(e.sun, e.sun.target);
-    e.hemi = new THREE.HemisphereLight(0xa0b0b8, 0x4a4a40, 1);
+    e.hemi = new THREE.HemisphereLight(0xa8bcc8, 0x3e3528, 0.95);
     scene.add(e.hemi);
-    e.flash = new THREE.SpotLight(0xfff2d0, 0, 45, 0.5, 0.5, 1.6);
+    // AAA: дополнительный заполняющий свет — имитация отскока от земли
+    const bounce = new THREE.HemisphereLight(0xffe8c8, 0x202830, 0.22); (bounce as any).isBounce = true; scene.add(bounce); (e as any)._bounce = bounce;
+    e.flash = new THREE.SpotLight(0xfff2d0, 0, 45, 0.45, 0.4, 1.8);
     e.camera.add(e.flash, e.flash.target); e.flash.target.position.set(0, 0, -5);
-    for (let i = 0; i < 16; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 20, 2); l.castShadow = false; l.shadow.mapSize.set(512, 512); scene.add(l); e.lampLights.push(l); }
+    for (let i = 0; i < 24; i++) { const l = new THREE.PointLight(0xffd9a0, 0, 22, 1.8); l.castShadow = i < 6; l.shadow.mapSize.set(512, 512); l.shadow.radius = 4; scene.add(l); e.lampLights.push(l); }
     e.fx = new Particles(scene);
     e.camera.add(e.vm); e.vm.position.set(0.22, -0.2, -0.45);
     ctx.scene = scene; ctx.camera = e.camera; ctx.fx = e.fx; ctx.audio = e.audio; ctx.engine = e as any;
@@ -102,12 +106,18 @@ export class Bootstrap {
     if (!e.renderer) return;
     e.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pr));
     e.renderer.shadowMap.enabled = q.shadow > 0;
+    // AAA: мягкие тени — радиус зависит от качества
     if (e.sun) {
       e.sun.castShadow = q.shadow > 0;
+      const rad = q.shadow >= 4096 ? 4.5 : q.shadow >= 2048 ? 3.5 : 2.0;
+      e.sun.shadow.radius = rad;
       if (e.sun.shadow.mapSize.x !== q.shadow && q.shadow > 0) { e.sun.shadow.mapSize.set(q.shadow, q.shadow); e.sun.shadow.map?.dispose(); e.sun.shadow.map = null as any; }
     }
     e.mgr.R = q.R; e.mgr.RP = Math.min(2, q.R - 1);
-    if (e.scene.fog) { (e.scene.fog as THREE.Fog).near = q.R * 18; (e.scene.fog as THREE.Fog).far = q.R * 80; }
+    if (e.scene.fog) { (e.scene.fog as THREE.Fog).near = q.R * 20; (e.scene.fog as THREE.Fog).far = q.R * 92; }
+    // AAA: качество теней ламп
+    const lampShadow = q.shadow >= 2048;
+    for (let i = 0; i < e.lampLights.length; i++) e.lampLights[i].castShadow = lampShadow && i < 6;
     e.audio.setVolumes({ master: s.master, music: s.music, sfx: s.sfx, ambient: s.ambient });
     e.resize();
     useHud.setState({ backend: (navigator as any).gpu ? 'WebGL2 (WebGPU доступен — резервный режим)' : 'WebGL2' });
