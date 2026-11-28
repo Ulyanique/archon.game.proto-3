@@ -28,7 +28,8 @@ export class Bootstrap {
     e.canvas.style.cssText = 'width:100%;height:100%;display:block';
     container.appendChild(e.canvas);
     e.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    e.renderer.toneMappingExposure = 1.02;
+    e.renderer.toneMappingExposure = 1.18;
+    e.renderer.outputColorSpace = THREE.SRGBColorSpace;
     e.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     (e.renderer as any).physicallyCorrectLights = true;
     e.canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); e.contextLost = true; useHud.setState({ contextLost: true }); });
@@ -66,10 +67,10 @@ export class Bootstrap {
     scene.add(e.camera);
     try {
       const pm = new THREE.PMREMGenerator(e.renderer);
-      scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environmentIntensity = 0.65;
+      scene.environment = pm.fromScene(new RoomEnvironment(), 0.06).texture;
+      scene.environmentIntensity = 0.95;
     } catch (err) { console.warn('Environment map unavailable', err); }
-    scene.fog = new THREE.Fog(0xd8c8a8, 160, 750);
+    scene.fog = new THREE.Fog(0xd8c8a8, 180, 780);
     e.sky = makeSky(); scene.add(e.sky);
     e.sun = new THREE.DirectionalLight(0xfff0d0, 3.0);
     e.sun.castShadow = true; e.sun.shadow.camera.near = 0.5; e.sun.shadow.camera.far = 320;

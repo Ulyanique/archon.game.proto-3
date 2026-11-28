@@ -9,6 +9,70 @@ export const shared = {
   flicker: 1,
 };
 
+// ---------- PBR-текстуры процедурно (фотореал без внешних ассетов) ----------
+function makePBRTexture(N: number, fn: (x: number, y: number, rnd: () => number) => [number, number, number, number?]): THREE.DataTexture {
+  const rnd = mulberry32(N * 17 + 7);
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const [r, g, b, a = 255] = fn(x, y, rnd);
+    const i = (y * N + x) * 4;
+    data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.anisotropy = 8; t.needsUpdate = true;
+  return t;
+}
+// ПБС-альбедо: бетон с заполнителем, песок пустыни, металл — всё генерируется на лету, тайлится без шва
+const pbrCache = new Map<string, THREE.DataTexture>();
+function pbrAlbedo(kind: 'concrete' | 'sand' | 'metal' | 'rust'): THREE.DataTexture {
+  if (pbrCache.has(kind)) return pbrCache.get(kind)!;
+  let tex: THREE.DataTexture;
+  if (kind === 'concrete') {
+    tex = makePBRTexture(512, (x, y, rnd) => {
+      const v = 155 + (rnd() - 0.5) * 28 + Math.sin(x * 0.07) * 6 + Math.cos(y * 0.05) * 6;
+      const spot = rnd() < 0.012 ? -38 : rnd() < 0.02 ? 22 : 0; // заполнитель / трещинка
+      const c = Math.max(0, Math.min(255, v + spot));
+      return [c, c - 2, c - 6];
+    });
+  } else if (kind === 'sand') {
+    tex = makePBRTexture(512, (x, y, rnd) => {
+      const base = 200 + Math.sin(x * 0.04) * 10 + Math.cos(y * 0.03) * 8;
+      const grain = (rnd() - 0.5) * 18;
+      const r = base + grain, g = base - 8 + grain * 0.7, b = base - 22 + grain * 0.5;
+      return [r, g, b] as any;
+    });
+  } else if (kind === 'metal') {
+    tex = makePBRTexture(256, (_x, y, rnd) => {
+      const streak = Math.sin(y * 0.25 + rnd() * 0.2) * 12;
+      const v = 88 + streak + (rnd() - 0.5) * 10;
+      return [v, v + 1, v + 3];
+    });
+  } else {
+    tex = makePBRTexture(256, (x, _y, rnd) => {
+      const v = 128 + (rnd() - 0.5) * 30 + Math.sin(x * 0.05) * 10;
+      return [v + 18, v - 22, v - 58];
+    });
+  }
+  tex.repeat.set(kind === 'sand' ? 0.35 : kind === 'concrete' ? 0.5 : 1, kind === 'sand' ? 0.35 : kind === 'concrete' ? 0.5 : 1);
+  pbrCache.set(kind, tex); return tex;
+}
+function pbrNormal(kind: 'concrete' | 'sand'): THREE.DataTexture {
+  const key = kind + '_n';
+  if (pbrCache.has(key)) return pbrCache.get(key)!;
+  const tex = makePBRTexture(256, (x, y, rnd) => {
+    // фейк-нормал из шума: наклон в R/G, Z фиксирован
+    const h1 = Math.sin(x * 0.18) * Math.cos(y * 0.18);
+    const h2 = (rnd() - 0.5) * 0.6;
+    const nx = 128 + h1 * 18 + h2 * 12;
+    const ny = 128 + Math.cos(x * 0.14) * 14 + h2 * 10;
+    return [nx, ny, 192, 255] as any;
+  });
+  (tex as any).isNormalMap = true;
+  pbrCache.set(key, tex); return tex;
+}
+
 // ---------- Процедурная детальная текстура (бесшовная) — AAA: 512 + 3 октавы + цветовой шум ----------
 let detailTex: THREE.DataTexture | null = null;
 let detailColorTex: THREE.DataTexture | null = null;
@@ -122,10 +186,16 @@ export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, stren
   return mat;
 }
 
-const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9, panel = 0, streak = 0) => {
-  const m = applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str, panel, streak);
-  // AAA: envMapIntensity по материалу — металл блестит сильнее
-  m.envMapIntensity = metal > 0.5 ? 1.15 : metal > 0.2 ? 0.65 : 0.35;
+const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9, panel = 0, streak = 0, pbr?: 'concrete' | 'sand' | 'metal' | 'rust') => {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  if (pbr) {
+    mat.map = pbrAlbedo(pbr);
+    if (pbr === 'concrete' || pbr === 'sand') (mat as any).normalMap = pbrNormal(pbr as any);
+    if ((mat as any).normalMap) (mat as any).normalScale = new THREE.Vector2(0.55, 0.55);
+  }
+  const m = applyDetail(mat, scale, str, panel, streak);
+  // фотореал: металл отражает окружение, бетон — почти нет
+  m.envMapIntensity = metal > 0.5 ? 1.35 : metal > 0.2 ? 0.72 : 0.30;
   return m;
 };
 export function makeFoliageSpec(count: number, seeded: () => number) {
@@ -136,17 +206,17 @@ export function makeFoliageSpec(count: number, seeded: () => number) {
 
 export const mats = {
   terrain: (() => {
-    const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, transparent: false }), 0.065, 0.62, 0, 0);
-    m.envMapIntensity = 0.28; return m;
+    const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, transparent: false, map: pbrAlbedo('sand'), normalMap: pbrNormal('sand') as any }), 0.065, 0.62, 0, 0);
+    (m as any).normalScale = new THREE.Vector2(0.65, 0.65); m.envMapIntensity = 0.30; return m;
   })(),
-  concrete: std(0xaeb0a8, 0.90, 0.04, 0.20, 1.15, 0.32),
-  concreteDark: std(0x3a3e42, 0.92, 0.07, 0.20, 1.10, 0.34),
-  metal: std(0x4e525a, 0.38, 0.82, 0.32, 0.55, 0.55),
-  rust: std(0x8b4a2e, 0.85, 0.32, 0.26, 1.10, 0.24, 0.65),
+  concrete: std(0xc8c8c2, 0.88, 0.04, 0.20, 1.05, 0.32, 'concrete' as any),
+  concreteDark: std(0x5a5e5c, 0.90, 0.07, 0.20, 1.00, 0.34, 'concrete' as any),
+  metal: std(0x8a8e96, 0.32, 0.72, 0.32, 0.55, 0.55, 'metal' as any),
+  rust: std(0x7a4a2e, 0.78, 0.38, 0.26, 1.00, 0.24, 0.65, 'rust' as any),
   amber: std(0xc47a18, 0.62, 0.28, 0.28, 0.40, 0, 0),
   green: std(0x4a6b4e, 0.80, 0.16, 0.26, 0.45, 0.36),
-  wood: std(0x7a5e3a, 0.86, 0.06, 0.42, 0.60, 0.62),
-  plastic: std(0x5e6a78, 0.50, 0.10, 0.50, 0.60, 0, 0),
+  wood: std(0x8a6e52, 0.82, 0.06, 0.42, 0.60, 0.62),
+  plastic: std(0x6a7582, 0.48, 0.10, 0.50, 0.60, 0, 0),
   black: new THREE.MeshStandardMaterial({ color: 0x0c0d0e, roughness: 0.32, metalness: 0.92, envMapIntensity: 1.1 }),
   irid: new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.22, metalness: 1, envMapIntensity: 1.35 }),
   bio: new THREE.MeshStandardMaterial({ color: 0x1e4a2c, roughness: 0.38, metalness: 0.12, emissive: 0x22ff88, emissiveIntensity: 0.65 }),
