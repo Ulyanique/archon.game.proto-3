@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useGame, useHud, BIND_LABELS, DEFAULT_BINDINGS, type Panel as PanelId } from '@/game/store';
 import { ITEMS, PERKS, SKILLS, SPECIAL_INFO, SPECIAL_KEYS, FACTIONS, repTitle, xpForLevel, type ItemCat, type FactionKey } from '@/game/data';
-import { QUESTS, CODEX } from '@/game/content';
+import { CODEX, questTitle, questDesc, questCat } from '@/game/content';
 import { skillCap } from '@/game/skills';
 import { karmaColor, karmaHint, karmaName } from '@/game/karma';
 import { areasNear, heightAt } from '@/game/terrain';
@@ -224,11 +224,18 @@ function QuestsTab() {
     <div className="grid gap-4 md:grid-cols-[260px_1fr]">
       <div className="space-y-1.5">
         {ids.length === 0 && <div className="text-sm text-[#7d8a82]">Журнал пуст. Поговорите с жителями Тихого Шлюза.</div>}
-        {ids.map((id) => <button key={id} onClick={() => setSel(id)} className={cn('w-full border p-2 text-left', sel === id ? 'border-[#e3a23c] bg-[#e3a23c]/10' : 'border-[#1d2420] bg-[#101412]')}><div className="text-sm text-[#e8dcc4]">{QUESTS[id].title}</div><div className="mt-0.5 flex gap-1"><Tag color="#9fb0a6">{QUESTS[id].cat}</Tag><Tag color={g.quests[id].status === 'active' ? '#e3a23c' : g.quests[id].status === 'done' ? '#5fd9a0' : '#d8452f'}>{g.quests[id].status === 'active' ? 'активно' : g.quests[id].status === 'done' ? 'выполнено' : 'провалено'}</Tag></div></button>)}
+        {ids.map((id) => <button key={id} onClick={() => setSel(id)} className={cn('w-full border p-2 text-left', sel === id ? 'border-[#e3a23c] bg-[#e3a23c]/10' : 'border-[#1d2420] bg-[#101412]')}><div className="text-sm text-[#e8dcc4]">{questTitle(id)}</div><div className="mt-0.5 flex gap-1"><Tag color="#9fb0a6">{questCat(id)}</Tag><Tag color={g.quests[id].status === 'active' ? '#e3a23c' : g.quests[id].status === 'done' ? '#5fd9a0' : '#d8452f'}>{g.quests[id].status === 'active' ? 'активно' : g.quests[id].status === 'done' ? 'выполнено' : 'провалено'}</Tag></div></button>)}
       </div>
       {q && sel && (
-        <Panel title={QUESTS[sel].title}>
-          <p className="mb-3 text-sm leading-6 text-[#b8c4bc]">{QUESTS[sel].desc}</p>
+        <Panel title={questTitle(sel)}>
+          <p className="mb-3 text-sm leading-6 text-[#b8c4bc]">{questDesc(sel)}</p>
+          {sel.startsWith('proc_') && (g as any).procQuests?.[sel] && (
+            <div className="mb-3 flex flex-wrap gap-2 text-[11px]">
+              <Tag color="#e3a23c">Сложность {((g as any).procQuests[sel].diff)} </Tag>
+              <Tag color="#7aa8ff">{(g as any).procQuests[sel].target.x}, {(g as any).procQuests[sel].target.z}</Tag>
+              <Tag color="#5fd9a0">{(g as any).procQuests[sel].reward.map((r: any) => `${r.id}×${r.qty}`).join(', ')}</Tag>
+            </div>
+          )}
           <div className="space-y-2">{q.notes.map((n, i) => <div key={i} className={cn('border-l-2 pl-2 text-sm', i === q.notes.length - 1 && q.status === 'active' ? 'border-[#e3a23c] text-[#f0d8a8]' : 'border-[#2a3630] text-[#9fb0a6]')}>{n}</div>)}</div>
           {q.outcome && <div className="mt-3 border border-[#5fd9a0]/40 bg-[#5fd9a0]/5 p-2 text-sm text-[#8fe8c0]">Итог: {OUT[q.outcome] ?? q.outcome}</div>}
           {sel === 'darkgrid' && q.status === 'active' && (

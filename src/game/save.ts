@@ -1,5 +1,5 @@
 // Сохранения: IndexedDB, версионирование, контрольные суммы, автоматические резервные копии.
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 const DB = 'archon', STORE = 'saves';
 
 export interface SaveMeta { slot: string; ts: number; name: string; level: number; area: string; v: number; playMin: number }
@@ -23,7 +23,22 @@ export const checksum = (s: string) => { let h = 2166136261; for (let i = 0; i <
 
 /** миграции между версиями сохранений */
 export function migrate(p: any): any {
+  // v1→2: misc контейнер
   if (!p.v || p.v < 2) { p.v = 2; p.misc = p.misc || {}; }
+  // v2→3: снапшот стал Snapshot (durability/procQuests и все поля из fresh)
+  if (p.v < 3) {
+    p.v = 3;
+    // дозаполняем отсутствующие поля из fresh() — без импорта цикла, inline defaults
+    const def: any = {
+      hp: 100, stamina: 100, hunger: 0, thirst: 0, rad: 0, credits: 100,
+      inventory: [], equipped: { weapon: null, armor: null }, hotbar: Array(8).fill(null),
+      mags: {}, durability: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 },
+      karma: 0, codex: [], discovered: [], companion: { met: false, recruited: false, rel: 0 },
+      time: 16 * 60 + 30, procQuests: {},
+      character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: { STR: 5, PER: 5, END: 5, CHA: 5, INT: 5, AGI: 5, LCK: 5 }, tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
+    };
+    for (const k of Object.keys(def)) if (p[k] === undefined) p[k] = def[k];
+  }
   return p;
 }
 

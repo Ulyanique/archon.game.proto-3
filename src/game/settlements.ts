@@ -105,6 +105,9 @@ function fillMining(a: Area, rng: () => number, loot: LootFn) {
     const kinds: ('crate' | 'barrel' | 'beam' | 'crateHeavy')[] = ['crate', 'barrel', 'beam', 'crateHeavy'];
     a.props.push({ id: `${a.id}_p${k}`, kind: pick(rng, kinds), x: a.x + (rng() - 0.5) * 30, z: a.z + (rng() - 0.5) * 30, ry: rng() * 3 });
   }
+  a.extras.push({ id: `${a.id}_laundry`, kind: 'laundry', x: a.x - 17, z: a.z + 1, ry: 0.6 });
+  a.extras.push({ id: `${a.id}_ant`, kind: 'antenna', x: a.x + 18, z: a.z - 2, ry: 0 });
+  a.extras.push({ id: `${a.id}_cable`, kind: 'cable', x: a.x + 7, z: a.z - 5, ry: Math.atan2(-8 - 6, 18 + 17), sx: 22 } as any);
 }
 
 function fillCheckpoint(a: Area, rng: () => number, _loot: LootFn) {
@@ -129,6 +132,8 @@ function fillCheckpoint(a: Area, rng: () => number, _loot: LootFn) {
     { id: 'ammo_545', qty: rnd(rng, 20, 34) }, { id: 'ammo_9mm', qty: rnd(rng, 10, 18) }, { id: 'bandage', qty: rnd(rng, 1, 2) },
   ]);
   a.props.push({ id: `${a.id}_pbarrel`, kind: 'barrel', x: a.x - dx * 16, z: a.z - dz * 16, ry: 0 });
+  for (let k = 0; k < 2; k++) a.extras.push({ id: `${a.id}_ant${k}`, kind: 'antenna', x: a.x + dx * (15 * (k ? 1 : -1)) + dz * 3, z: a.z + dz * (15 * (k ? 1 : -1)) - dx * 3, ry: 0 });
+  a.props.push({ id: `${a.id}_sand`, kind: 'crateHeavy', x: a.x + dz * 5, z: a.z - dx * 5, ry: road });
 }
 
 function fillFarm(a: Area, rng: () => number, loot: LootFn) {
@@ -147,6 +152,9 @@ function fillFarm(a: Area, rng: () => number, loot: LootFn) {
   ]);
   if (rng() < 0.5) addContainer(a, 'Сундук под кроватью', a.x - 16, a.z + 8.6, rng() < 0.5 ? 25 : 0, loot(rng, 1));
   if (a.lamps.length === 0) a.lamps.push({ x: a.x, z: a.z + 2 });
+  a.extras.push({ id: `${a.id}_laundry`, kind: 'laundry', x: a.x - 14, z: a.z + 11, ry: 1.1 });
+  a.extras.push({ id: `${a.id}_stall`, kind: 'crateStatic', x: a.x - 9, z: a.z - 1, ry: 0.2, sx: 1.8, sy: 0.9, sz: 0.9 } as any);
+  a.props.push({ id: `${a.id}_sack0`, kind: 'crate', x: a.x - 9, z: a.z - 2, ry: 0.3 }, { id: `${a.id}_sack1`, kind: 'crate', x: a.x - 7, z: a.z - 1, ry: 0.8 });
 }
 
 function fillRadio(a: Area, rng: () => number, loot: LootFn) {
@@ -165,6 +173,8 @@ function fillRadio(a: Area, rng: () => number, loot: LootFn) {
   if (rng() < 0.35) addContainer(a, 'Пайковый рундук', a.x + 15, a.z + 11.5, 0, loot(rng, 1));
   for (let k = 0; k < 2; k++) a.lamps.push({ x: a.x + Math.cos(k * 2.1 + 1) * 8, z: a.z + Math.sin(k * 2.1 + 1) * 8 });
   a.props.push({ id: `${a.id}_p0`, kind: 'crate', x: a.x + 7, z: a.z - 6, ry: 0.3 }, { id: `${a.id}_p1`, kind: 'beam', x: a.x - 9, z: a.z + 7, ry: 1.1 });
+  a.extras.push({ id: `${a.id}_ant0`, kind: 'antenna', x: a.x - 8, z: a.z - 6, ry: 0 }, { id: `${a.id}_ant1`, kind: 'antenna', x: a.x + 8, z: a.z - 7, ry: 0 });
+  a.extras.push({ id: `${a.id}_cable0`, kind: 'cable', x: a.x + 5, z: a.z + 2, ry: 0.9, sx: 14 } as any);
 }
 
 function fillDeadnode(a: Area, rng: () => number, loot: LootFn) {
@@ -192,6 +202,9 @@ function fillDeadnode(a: Area, rng: () => number, loot: LootFn) {
     { id: `${a.id}_bx1`, kind: 'barrelExp', x: a.x - 8, z: a.z - 7, ry: 0 },
     { id: `${a.id}_pc0`, kind: 'crate', x: a.x + 2, z: a.z - 10, ry: 0.4 },
   );
+  a.extras.push({ id: `${a.id}_cable0`, kind: 'cable', x: a.x - 2, z: a.z + 1, ry: 0.2, sx: 18 } as any);
+  a.extras.push({ id: `${a.id}_ant0`, kind: 'antenna', x: a.x + 10, z: a.z + 5, ry: 0.3 });
+  a.props.push({ id: `${a.id}_beam0`, kind: 'beam', x: a.x + 11, z: a.z + 6, ry: 0.8 });
 }
 
 const FILLS: Record<ArchetypeId, (a: Area, rng: () => number, loot: LootFn) => void> = {

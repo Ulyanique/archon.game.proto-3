@@ -11,6 +11,7 @@ export class AudioManager {
   private windG!: GainNode; private droneG!: GainNode; private humG!: GainNode; private subG!: GainNode; private padG!: GainNode;
   private musicLevel = 0; private seq = 0; private nextT = 0; private timer: number | null = null;
   private delay!: DelayNode;
+  private rev!: ConvolverNode; private revGain!: GainNode; private revIR: Record<string, AudioBuffer> = {};
 
   init() {
     if (this.ready) { this.ac.resume(); return; }
@@ -20,12 +21,16 @@ export class AudioManager {
     const ac = this.ac;
     this.master = ac.createGain(); this.master.connect(ac.destination);
     this.musicG = ac.createGain(); this.sfxG = ac.createGain(); this.ambG = ac.createGain();
-    // реверберация музыки (эхо)
     this.delay = ac.createDelay(1.5); this.delay.delayTime.value = 0.6;
     const fb = ac.createGain(); fb.gain.value = 0.45; const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1200;
     this.delay.connect(lp); lp.connect(fb); fb.connect(this.delay);
     this.musicG.connect(this.master); this.musicG.connect(this.delay); lp.connect(this.master);
     this.sfxG.connect(this.master); this.ambG.connect(this.master);
+    this.rev = ac.createConvolver(); this.rev.normalize = true;
+    this.revGain = ac.createGain(); this.revGain.gain.value = 0;
+    this.rev.connect(this.revGain); this.revGain.connect(this.master);
+    this.sfxG.connect(this.rev);
+    for (const k of ['bunker', 'ruin', 'street'] as const) this.revIR[k] = this.makeIR(k);
     const len = ac.sampleRate * 2;
     this.noise = ac.createBuffer(1, len, ac.sampleRate);
     const d = this.noise.getChannelData(0); let b = 0;
@@ -69,8 +74,32 @@ export class AudioManager {
     for (const f of [110, 164.8, 196.0]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = (Math.random() - 0.5) * 20; const g = ac.createGain(); g.gain.value = 0.05; o.connect(g); g.connect(pf); o.start(); }
     pf.connect(this.padG); this.padG.connect(this.musicG);
   }
+  private makeIR(kind: 'bunker' | 'ruin' | 'street'): AudioBuffer {
+    const ac = this.ac, rt = kind === 'bunker' ? 1.8 : kind === 'ruin' ? 0.9 : 0.4;
+    const len = Math.floor(ac.sampleRate * rt), buf = ac.createBuffer(2, len, ac.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2) * (ch ? 0.9 : 1); }
+    return buf;
+  }
 
-  update(dt: number, cam: THREE.Camera, st: { threat: number; area: string; night: number; speed: number }) {
+  setReverb(zone: 'bunker' | 'ruin' | 'street' | 'none', wet = 0.18) {
+    if (!this.ready) return; const ac = this.ac, t = ac.currentTime;
+    if (zone === 'none') { this.revGain.gain.setTargetAtTime(0, t, 0.6); return; }
+    this.rev.buffer = this.revIR[zone] ?? this.revIR.street;
+    this.revGain.gain.setTargetAtTime(wet, t, 0.6);
+  }
+  private oneShotT = 0;
+  tickAmbient(dt: number, archetype?: string, inBunker = false) {
+    if (!this.ready) return; this.oneShotT -= dt; if (this.oneShotT > 0) return;
+    this.oneShotT = 8 + Math.random() * 14;
+    const t = this.ac.currentTime;
+    if (inBunker || archetype === 'mining') { if (Math.random() < 0.6) { this.burst(this.ambG, t, 0.12, 800, 300, 2, 0.06, 'bandpass'); this.tone(this.ambG, t + 0.08, 120, 80, 0.18, 0.04); } }
+    else if (archetype === 'radio') { if (Math.random() < 0.5) this.burst(this.ambG, t, 0.9, 2800, 1200, 3, 0.07, 'bandpass'); }
+    else if (archetype === 'farm') { if (Math.random() < 0.4) this.tone(this.ambG, t, 180, 120, 0.7, 0.04, 'triangle'); }
+    else if (archetype === 'deadnode' || archetype === 'checkpoint') { if (Math.random() < 0.35) this.burst(this.ambG, t, 1.2, 500, 120, 0.9, 0.09, 'lowpass'); }
+    else if (Math.random() < 0.25) this.burst(this.ambG, t, 0.6, 900, 300, 0.8, 0.05, 'highpass');
+  }
+
+  update(dt: number, cam: THREE.Camera, st: { threat: number; area: string; archetype?: string; night: number; speed: number }) {
     if (!this.ready) return;
     const ac = this.ac, t = ac.currentTime;
     const L = ac.listener; const p = cam.position;
@@ -79,9 +108,20 @@ export class AudioManager {
         const target = st.threat >= 2 ? 1 : st.threat >= 1 ? 0.5 : 0;
     this.musicLevel += (target - this.musicLevel) * Math.min(1, dt * 0.6);
     const inSet = st.area === 'settlement', inBun = st.area === 'bunker';
-    this.windG.gain.setTargetAtTime((inBun ? 0.04 : inSet ? 0.15 : 0.28) + st.night * 0.05, t, 1);
-    this.droneG.gain.setTargetAtTime(inBun ? 0.28 : 0.15 + st.night * 0.1, t, 2);
-    this.humG.gain.setTargetAtTime(inSet || inBun ? (inBun ? 0.25 : 0.1) : 0, t, 1.5);
+    let windBase = inBun ? 0.04 : inSet ? 0.15 : 0.28;
+    let droneBase = inBun ? 0.28 : 0.15;
+    let humBase = inSet || inBun ? (inBun ? 0.25 : 0.1) : 0;
+    if (inSet && st.archetype) {
+      if (st.archetype === 'mining') { windBase = 0.18; droneBase = 0.18; humBase = 0.14; }
+      else if (st.archetype === 'checkpoint') { windBase = 0.22; humBase = 0.05; }
+      else if (st.archetype === 'farm') { windBase = 0.12; humBase = 0.06; }
+      else if (st.archetype === 'radio') { windBase = 0.2; droneBase = 0.20; humBase = 0.12; }
+      else if (st.archetype === 'deadnode') { windBase = 0.32; droneBase = 0.08; humBase = 0; }
+    }
+    if (!inSet && !inBun && st.area === 'ruin') { windBase = 0.30; humBase = 0; }
+    this.windG.gain.setTargetAtTime(windBase + st.night * 0.05, t, 1);
+    this.droneG.gain.setTargetAtTime(droneBase + st.night * 0.1, t, 2);
+    this.humG.gain.setTargetAtTime(humBase, t, 1.5);
     this.subG.gain.setTargetAtTime(this.musicLevel * 0.55, t, 0.4);
     this.padG.gain.setTargetAtTime(inSet && this.musicLevel < 0.1 ? 0.05 : 0, t, 3);
     void dt;
@@ -151,7 +191,6 @@ export class AudioManager {
     if (!this.ready) return; const t = this.ac.currentTime, o = this.out(pos);
     this.burst(o, t, 1.6 * big, 3000, 70, 0.7, 1.4); this.tone(o, t, 90, 24, 1.2 * big, 1.3); this.burst(o, t + 0.06, 2.4, 600, 60, 0.5, 0.5);
   }
-  /** Материал пола меняет тембр шага — самый дешёвый способ сделать мир материальным. */
   step(speed: number, crouch: boolean, surface: 'concrete' | 'metal' | 'dirt' | 'grass' | 'water' = 'dirt') {
     if (!this.ready) return;
     const t = this.ac.currentTime;
@@ -175,8 +214,6 @@ export class AudioManager {
         this.burst(this.sfxG, t, 0.09, 420 + Math.random() * 200, 120, 1.2, vol, 'bandpass');
     }
   }
-
-  /** Попадание по разным материалам — разный звук (мясо / броня / металл / бетон). */
   impact(kind: 'flesh' | 'armor' | 'metal' | 'concrete' | 'headshot') {
     if (!this.ready) return;
     const t = this.ac.currentTime;
@@ -199,7 +236,6 @@ export class AudioManager {
   click() { if (!this.ready) return; this.burst(this.sfxG, this.ac.currentTime, 0.03, 4000, 3000, 2, 0.2, 'bandpass'); }
   ui(kind: 'good' | 'bad' | 'tick' = 'tick') { if (!this.ready) return; const t = this.ac.currentTime; if (kind === 'good') { this.tone(this.sfxG, t, 520, 780, 0.15, 0.12); } else if (kind === 'bad') { this.tone(this.sfxG, t, 200, 120, 0.25, 0.15, 'square'); } else this.tone(this.sfxG, t, 900, 700, 0.04, 0.06); }
   hurt() { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.25, 600, 120, 0.8, 0.5); this.tone(this.sfxG, t, 100, 50, 0.3, 0.4); }
-  /** Щелчок счётчика Гейгера: короткий треск в полосе 2–3 кГц. */
   geiger(vol = 0.6) { if (!this.ready) return; const t = this.ac.currentTime; this.burst(this.sfxG, t, 0.018, 2600 + Math.random() * 800, 1500, 7, vol * 0.5, 'bandpass'); }
   dispose() { if (this.timer) clearInterval(this.timer); this.ac?.close(); }
 }

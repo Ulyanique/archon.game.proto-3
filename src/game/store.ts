@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import { ITEMS, PERKS, SKILLS, SPECIAL_KEYS, xpForLevel, MAX_LEVEL, type SkillKey, type SpecialKey, type FactionKey } from './data';
 import { repairCost } from './durability';
 import { skillCostFor, skillCap } from './skills';
-import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost, SLEEP_BASE, RAD_SCRUB_BASE, TRAIN_BASE } from './economy';
+import { buyMultiplier, sleepCost, radScrubCost, trainCost, repairCreditCost } from './economy';
+import { generateProcQuest } from './procQuests';
+import { hashInt, mulberry32 } from './noise';
 import { bus } from './bus';
 
 export interface Character {
@@ -59,6 +61,9 @@ const emptyUi: UiState = { panel: null, dialogue: null, terminal: null, loot: nu
 
 export const defaultSpecial = (): Record<SpecialKey, number> => ({ STR: 5, PER: 5, END: 5, CHA: 5, INT: 5, AGI: 5, LCK: 5 });
 
+export type ProcTemplate = 'clear' | 'fetch' | 'hack';
+export interface ProcDef { id: string; template: ProcTemplate; title: string; desc: string; target: { x: number; z: number; label: string; kind: string }; reward: { id: string; qty: number }[]; diff: number }
+
 export interface Snapshot {
   character: Character; hp: number; stamina: number; hunger: number; thirst: number; rad: number; credits: number; inventory: Stack[];
   equipped: { weapon: string | null; armor: string | null }; hotbar: (string | null)[]; mags: Record<string, number>;
@@ -66,6 +71,7 @@ export interface Snapshot {
   discovered: string[]; companion: { met: boolean; recruited: boolean; rel: number }; time: number;
   /** Прочность оружия по id, 0..100 (отсутствует = 100 %). */
   durability: Record<string, number>;
+  procQuests: Record<string, ProcDef>;
 }
 
 interface Game extends Snapshot {
@@ -128,14 +134,19 @@ interface Game extends Snapshot {
   traderRepair: (id: string) => boolean;
   /** Множитель цены для услуг (тот же, что у price buying). */
   serviceMult: () => number;
+  procQuests: Record<string, ProcDef>;
+  genProcQuest: (origin: { x: number; z: number }, template: ProcTemplate) => string | null;
+  tickProcQuests: (px: number, pz: number) => void;
 }
 
 let noteId = 1;
+
+export const freshSnapshot = (): Snapshot => fresh();
 const fresh = (): Snapshot => ({
   character: { name: 'Безымянный', gender: 'м', archetype: 'custom', background: 'drifter', special: defaultSpecial(), tags: [], invested: {}, level: 1, xp: 0, skillPoints: 0, perkPoints: 0, perks: [] },
   hp: 100, stamina: 100, hunger: 0, thirst: 0, rad: 0, credits: 100, inventory: [], equipped: { weapon: null, armor: null },
   hotbar: Array(8).fill(null), mags: {}, durability: {}, quests: {}, flags: {}, rep: { obshchina: 0, eidos: 0 }, karma: 0, codex: [], discovered: [],
-  companion: { met: false, recruited: false, rel: 0 }, time: 16 * 60 + 30,
+  companion: { met: false, recruited: false, rel: 0 }, time: 16 * 60 + 30, procQuests: {},
 });
 
 export const useGame = create<Game>((set, get) => ({
@@ -164,13 +175,13 @@ export const useGame = create<Game>((set, get) => ({
     f.hp = 80 + c.special.END * 10 + 5 + (c.perks.includes('survivor') ? 20 : 0);
     set({ ...f, notes: [], ui: { ...emptyUi }, companionPresent: false });
   },
-  restore: (s) => set({ ...s, durability: s.durability ?? {}, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
+  restore: (s) => set({ ...s, durability: s.durability ?? {}, procQuests: (s as any).procQuests ?? {}, notes: [], ui: { ...emptyUi }, companionPresent: s.companion.recruited }),
   snapshot: () => {
     const g = get();
     return JSON.parse(JSON.stringify({
       character: g.character, hp: g.hp, stamina: g.stamina, hunger: g.hunger, thirst: g.thirst, rad: g.rad, credits: g.credits, inventory: g.inventory,
       equipped: g.equipped, hotbar: g.hotbar, mags: g.mags, durability: g.durability, quests: g.quests, flags: g.flags, rep: g.rep, karma: g.karma, codex: g.codex,
-      discovered: g.discovered, companion: g.companion, time: g.time,
+      discovered: g.discovered, companion: g.companion, time: g.time, procQuests: g.procQuests,
     }));
   },
 
@@ -449,6 +460,30 @@ export const useGame = create<Game>((set, get) => ({
     g.notify(`Оружие отремонтировано за ${cost} кр.`, 'good');
     g.giveXp(4, 'ремонт у торговца');
     return true;
+  },
+  genProcQuest: (origin, template) => {
+    const g = get();
+    const activeProc = Object.keys(g.quests).filter((id) => id.startsWith('proc_') && g.quests[id].status === 'active').length;
+    if (activeProc >= 3) { g.notify('Сначала заверши текущие поручения — у доски и так тесно', 'bad'); return null; }
+    const rng = mulberry32(hashInt(Math.round(origin.x), Math.round(origin.z), template === 'hack' ? 92 : template === 'fetch' ? 77 : 61));
+    const def = generateProcQuest(rng, template, origin, Math.hypot(origin.x, origin.z));
+    if (g.quests[def.id]) { g.notify('Это поручение уже в журнале', 'info'); return def.id; }
+    set((s) => ({ procQuests: { ...s.procQuests, [def.id]: def as any } }));
+    get().startQuest(def.id, `${def.title} — ${def.desc} Награда: ${def.reward.map((r) => r.id).join(', ')}`);
+    return def.id;
+  },
+  tickProcQuests: (px, pz) => {
+    const g = get();
+    for (const [id, q] of Object.entries(g.quests)) {
+      if (!id.startsWith('proc_') || q.status !== 'active') continue;
+      const def = g.procQuests[id]; if (!def) continue;
+      const d = Math.hypot(px - def.target.x, pz - def.target.z);
+      if (d < 14) {
+        for (const r of def.reward) g.addItem(r.id, r.qty);
+        g.finishQuest(id, 'done', def.template, `Выполнено: ${def.title}`);
+        g.giveXp(40, 'поручение');
+      }
+    }
   },
 }));
 

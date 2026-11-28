@@ -4,26 +4,102 @@ import type { LandmarkSpec } from './terrain';
 
 // ---------- Общий разделяемый стейт освещения ----------
 export const shared = {
-  fogColor: new THREE.Color(0x889088),
-  sunDir: new THREE.Vector3(0.5, 0.7, 0.3),
+  fogColor: new THREE.Color(0x8ea0b4),
+  sunDir: new THREE.Vector3(0.35, 0.78, 0.35),
   flicker: 1,
 };
 
-// ---------- Процедурная детальная текстура (бесшовная) ----------
+// ---------- PBR-текстуры процедурно (фотореал без внешних ассетов) ----------
+function makePBRTexture(N: number, fn: (x: number, y: number, rnd: () => number) => [number, number, number, number?]): THREE.DataTexture {
+  const rnd = mulberry32(N * 17 + 7);
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const [r, g, b, a = 255] = fn(x, y, rnd);
+    const i = (y * N + x) * 4;
+    data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.anisotropy = 8; t.needsUpdate = true;
+  // резкость: отключаем размытый mipmap для DataTexture — трилинейка мылит 512 на фасаде в 4м
+  t.minFilter = THREE.LinearFilter;
+  return t;
+}
+// ПБС-альбедо: бетон с заполнителем, песок пустыни, металл — всё генерируется на лету, тайлится без шва
+const pbrCache = new Map<string, THREE.DataTexture>();
+function pbrAlbedo(kind: 'concrete' | 'sand' | 'metal' | 'rust'): THREE.DataTexture {
+  if (pbrCache.has(kind)) return pbrCache.get(kind)!;
+  let tex: THREE.DataTexture;
+  if (kind === 'concrete') {
+    // 1024 + резкий контраст щебня + швы панелей 1.2м — убирает «мыло»
+    tex = makePBRTexture(1024, (x, y, rnd) => {
+      const isJoint = (x % 96 < 2) || (y % 96 < 2); // шов панели
+      const jointDark = isJoint ? -34 : 0;
+      const v = 162 + (rnd() - 0.5) * 42 + Math.sin(x * 0.11) * 8 + Math.cos(y * 0.09) * 8 + jointDark;
+      const spot = rnd() < 0.018 ? -48 : rnd() < 0.028 ? 28 : 0; // щебень чёткий
+      const c = Math.max(0, Math.min(255, v + spot));
+      return [c, c - 1, c - 4];
+    });
+  } else if (kind === 'sand') {
+    tex = makePBRTexture(1024, (x, y, rnd) => {
+      const base = 204 + Math.sin(x * 0.07) * 12 + Math.cos(y * 0.06) * 10;
+      const grain = (rnd() - 0.5) * 28; // крупнее зерно — читается
+      const r = base + grain, g = base - 8 + grain * 0.7, b = base - 22 + grain * 0.5;
+      return [r, g, b] as any;
+    });
+  } else if (kind === 'metal') {
+    tex = makePBRTexture(512, (_x, y, rnd) => {
+      const streak = Math.sin(y * 0.35 + rnd() * 0.2) * 16;
+      const v = 92 + streak + (rnd() - 0.5) * 12;
+      return [v, v + 1, v + 3];
+    });
+  } else {
+    tex = makePBRTexture(512, (x, _y, rnd) => {
+      const v = 132 + (rnd() - 0.5) * 36 + Math.sin(x * 0.08) * 14;
+      return [v + 18, v - 22, v - 58];
+    });
+  }
+  tex.repeat.set(kind === 'sand' ? 0.85 : kind === 'concrete' ? 1.2 : 1.5, kind === 'sand' ? 0.85 : kind === 'concrete' ? 1.2 : 1.5);
+  // анизотропия максимум — стены под углом не мылятся
+  tex.anisotropy = 16;
+  pbrCache.set(kind, tex); return tex;
+}
+function pbrNormal(kind: 'concrete' | 'sand'): THREE.DataTexture {
+  const key = kind + '_n';
+  if (pbrCache.has(key)) return pbrCache.get(key)!;
+  const tex = makePBRTexture(kind === 'concrete' ? 1024 : 512, (x, y, rnd) => {
+    // резкий нормал: крупная рябь бетона + микро-щебень, без размытого sin 0.14
+    const h1 = Math.sin(x * 0.22) * Math.cos(y * 0.22);
+    const h2 = (rnd() - 0.5) * 0.9;
+    const joint = (x % 96 < 2) || (y % 96 < 2) ? 22 : 0; // шов выпирает
+    const nx = 128 + h1 * 26 + h2 * 16 + joint;
+    const ny = 128 + Math.cos(x * 0.19) * 20 + h2 * 14;
+    return [nx, ny, 196, 255] as any;
+  });
+  (tex as any).isNormalMap = true;
+  tex.anisotropy = 16;
+  pbrCache.set(key, tex); return tex;
+}
+
+// ---------- Процедурная детальная текстура (бесшовная) — AAA: 512 + 3 октавы + цветовой шум ----------
 let detailTex: THREE.DataTexture | null = null;
+let detailColorTex: THREE.DataTexture | null = null;
 export function detail(): THREE.DataTexture {
   if (detailTex) return detailTex;
-  const N = 256, rnd = mulberry32(42);
+  const N = 512, rnd = mulberry32(42);
   const data = new Uint8Array(N * N * 4);
-  const waves = Array.from({ length: 16 }, (_, i) => ({
-    fx: (1 + Math.floor(rnd() * 16)) * (rnd() < 0.5 ? -1 : 1), fy: 1 + Math.floor(rnd() * 16), ph: rnd() * 6.28, a: 1 / (1 + i * 0.35),
+  const waves = Array.from({ length: 20 }, (_, i) => ({
+    fx: (1 + Math.floor(rnd() * 18)) * (rnd() < 0.5 ? -1 : 1), fy: 1 + Math.floor(rnd() * 18), ph: rnd() * 6.28, a: 1 / (1 + i * 0.32),
   }));
   const norm = waves.reduce((a, w) => a + w.a, 0);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     let v = 0;
     for (const w of waves) v += w.a * Math.sin(6.2832 * (w.fx * x / N + w.fy * y / N) + w.ph);
     v = (v / norm) * 1.6 * 0.5 + 0.5;
-    v += (rnd() - 0.5) * 0.22;
+    // высокочастотный grain + низкочастотные пятна
+    v += (rnd() - 0.5) * 0.18;
+    v += Math.sin(x * 0.07) * Math.cos(y * 0.05) * 0.04;
     const c = Math.max(0, Math.min(255, v * 255));
     const i = (y * N + x) * 4;
     data[i] = data[i + 1] = data[i + 2] = c; data[i + 3] = 255;
@@ -31,66 +107,139 @@ export function detail(): THREE.DataTexture {
   const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   t.needsUpdate = true;
   detailTex = t;
   return t;
 }
+export function detailColor(): THREE.DataTexture {
+  if (detailColorTex) return detailColorTex;
+  const N = 256, rnd = mulberry32(1337);
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    // медленный цветовой шум — тёплые/холодные пятна для бетону/металлу
+    const v = rnd();
+    const r = 128 + (v - 0.5) * 28 + Math.sin(x * 0.09) * 6;
+    const g = 128 + (rnd() - 0.5) * 22 + Math.cos(y * 0.08) * 5;
+    const b = 128 + (rnd() - 0.5) * 18;
+    const i = (y * N + x) * 4;
+    data[i] = Math.max(0, Math.min(255, r)); data[i + 1] = Math.max(0, Math.min(255, g)); data[i + 2] = Math.max(0, Math.min(255, b)); data[i + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.needsUpdate = true;
+  detailColorTex = t;
+  return t;
+}
 
-/** Трипланарная детализация по мировым координатам (работает и для InstancedMesh). */
-export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, strength = 0.9) {
+/** Трипланарная детализация по мировым координатам (AAA: 2 октавы + цветовой шум + AO + edge-wear). */
+export function applyDetail(mat: THREE.MeshStandardMaterial, scale = 0.25, strength = 0.9, panel = 0, streak = 0) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uDetail = { value: detail() };
+    sh.uniforms.uDetailCol = { value: detailColor() };
     sh.uniforms.uScale = { value: scale };
     sh.uniforms.uStr = { value: strength };
+    sh.uniforms.uPanel = { value: panel };
+    sh.uniforms.uStreak = { value: streak };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor; varying float vHeight;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 wp_ = vec4(position, 1.0);
         vec3 wn_ = normal;
         #ifdef USE_INSTANCING
           wp_ = instanceMatrix * wp_; wn_ = mat3(instanceMatrix) * wn_;
         #endif
-        wp_ = modelMatrix * wp_; vWPos = wp_.xyz; vWNor = normalize(mat3(modelMatrix) * wn_);`);
+        wp_ = modelMatrix * wp_; vWPos = wp_.xyz; vWNor = normalize(mat3(modelMatrix) * wn_); vHeight = wp_.y;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor; uniform sampler2D uDetail; uniform float uScale; uniform float uStr;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWNor; varying float vHeight; uniform sampler2D uDetail; uniform sampler2D uDetailCol; uniform float uScale; uniform float uStr; uniform float uPanel; uniform float uStreak;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 bn_ = abs(vWNor); bn_ /= (bn_.x + bn_.y + bn_.z + 1e-4);
         float d1_ = texture2D(uDetail, vWPos.yz * uScale).r * bn_.x + texture2D(uDetail, vWPos.xz * uScale).r * bn_.y + texture2D(uDetail, vWPos.xy * uScale).r * bn_.z;
         float d2_ = texture2D(uDetail, vWPos.yz * uScale * 0.23).r * bn_.x + texture2D(uDetail, vWPos.xz * uScale * 0.23).r * bn_.y + texture2D(uDetail, vWPos.xy * uScale * 0.23).r * bn_.z;
+        vec3 colNoise_ = texture2D(uDetailCol, vWPos.xz * uScale * 0.5).rgb;
         float dtl_ = mix(1.0, (0.45 + d1_ * 0.9) * (0.6 + d2_ * 0.8), uStr);
-        diffuseColor.rgb *= dtl_;`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor * (0.75 + 0.5 * dtl_), 0.0, 1.0);');
+        diffuseColor.rgb *= dtl_;
+        // цветовой шум — лёгкая вариация тона (тёплый/холодный бетон)
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.88 + colNoise_ * 0.22), uStr * 0.18);
+        if (uPanel > 0.001) {
+          vec2 uvX_ = vWPos.yz * uPanel; vec2 uvY_ = vWPos.xz * uPanel; vec2 uvZ_ = vWPos.xy * uPanel;
+          float jX_ = max(step(0.965, fract(uvX_.x)), step(0.965, fract(uvX_.y)));
+          float jY_ = max(step(0.965, fract(uvY_.x)), step(0.965, fract(uvY_.y)));
+          float jZ_ = max(step(0.965, fract(uvZ_.x)), step(0.965, fract(uvZ_.y)));
+          float joint_ = jX_ * bn_.x + jY_ * bn_.y + jZ_ * bn_.z;
+          // AAA: швы темнее + скос краски на рёбрах (edge wear — светлее)
+          diffuseColor.rgb *= 1.0 - joint_ * 0.52;
+          float edgeWear_ = smoothstep(0.965, 0.985, fract(uvX_.x)) * bn_.x + smoothstep(0.965, 0.985, fract(uvY_.x)) * bn_.y + smoothstep(0.965, 0.985, fract(uvZ_.x)) * bn_.z;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.18, edgeWear_ * 0.35);
+        }
+        // потёки ржавчины — вертикальные тёмные полосы, только если uStreak>0
+        if (uStreak > 0.001) {
+          float vStreak_ = texture2D(uDetail, vec2(vWPos.x * 0.18 + vWPos.z * 0.07, vWPos.y * 0.12)).r;
+          float hVar_ = fract(vWPos.x * 0.33) * 0.5 + fract(vWPos.z * 0.37) * 0.5;
+          float streakMask_ = smoothstep(0.58, 0.82, vStreak_) * smoothstep(0.3, 0.7, hVar_) * uStreak;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.48, 0.30, 0.20), streakMask_ * 0.62);
+          // высолы на стыках — светлые полосы вниз
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92,0.90,0.84), streakMask_ * 0.08 * step(0.5, fract(vWPos.y * 0.5)));
+        }
+        // микрозатенение + цоколь — AO снизу здания как в HL2 (тёмный низ 1.2м)
+        float ao_ = 0.90 + d2_ * 0.10;
+        float dust_ = smoothstep(8.0, 0.5, vHeight) * 0.12 * (0.5 + d1_ * 0.5);
+        float plinth_ = smoothstep(1.45, 0.15, vHeight) * 0.18; // цоколь темнее
+        diffuseColor.rgb *= ao_;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78,0.74,0.68), dust_ + plinth_*0.6);
+        diffuseColor.rgb *= 1.0 - plinth_*0.22;
+        `)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor * (0.68 + 0.55 * dtl_ + colNoise_.r * 0.08), 0.0, 1.0);\n if (uPanel > 0.001) roughnessFactor = min(1.0, roughnessFactor + 0.20 * (max(step(0.965, fract(vWPos.yz * uPanel).x), step(0.965, fract(vWPos.yz * uPanel).y)) * bn_.x + max(step(0.965, fract(vWPos.xz * uPanel).x), step(0.965, fract(vWPos.xz * uPanel).y)) * bn_.y + max(step(0.965, fract(vWPos.xy * uPanel).x), step(0.965, fract(vWPos.xy * uPanel).y)) * bn_.z));\n // пыль внизу — шероховатее\n roughnessFactor = mix(roughnessFactor, min(1.0, roughnessFactor + 0.12), smoothstep(6.0, 0.2, vHeight));');
   };
   return mat;
 }
 
-const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9) => applyDetail(new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }), scale, str);
+const std = (color: number, rough = 0.85, metal = 0.1, scale = 0.25, str = 0.9, panel = 0, streak = 0, pbr?: 'concrete' | 'sand' | 'metal' | 'rust') => {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  if (pbr) {
+    mat.map = pbrAlbedo(pbr);
+    if (pbr === 'concrete' || pbr === 'sand') (mat as any).normalMap = pbrNormal(pbr as any);
+    if ((mat as any).normalMap) (mat as any).normalScale = new THREE.Vector2(0.55, 0.55);
+  }
+  const m = applyDetail(mat, scale, str, panel, streak);
+  // фотореал: металл отражает окружение, бетон — почти нет
+  m.envMapIntensity = metal > 0.5 ? 1.35 : metal > 0.2 ? 0.72 : 0.30;
+  return m;
+};
+export function makeFoliageSpec(count: number, seeded: () => number) {
+  const pos: number[] = [], scl: number[] = [], col: number[] = [];
+  for (let i = 0; i < count; i++) { pos.push((seeded() - 0.5) * 38, 0, (seeded() - 0.5) * 38); scl.push(0.6 + seeded() * 0.6, 0.9 + seeded() * 0.5, 1); const c = seeded() < 0.5 ? 0x5a6a4a : 0x6a5a3a; col.push((c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255); }
+  return { pos, scl, col };
+}
 
 export const mats = {
-  terrain: applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 }), 0.055, 0.75),
-  concrete: std(0x8a8c88, 0.95, 0.02, 0.25, 1.2),
-  concreteDark: std(0x4d504f, 0.92, 0.04, 0.25, 1.2),
-  metal: std(0x3c4146, 0.5, 0.75, 0.4),
-  rust: std(0x7a4a30, 0.9, 0.4, 0.3, 1.1),
-  amber: std(0xb5762a, 0.7, 0.3, 0.3),
-  green: std(0x4a5c4c, 0.8, 0.2, 0.3),
-  wood: std(0x6b5238, 0.9, 0, 0.5),
-  plastic: std(0x55606a, 0.55, 0.05, 0.6, 0.5),
-  black: new THREE.MeshStandardMaterial({ color: 0x0c0d0e, roughness: 0.35, metalness: 0.9 }),
-  irid: new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.25, metalness: 1, envMapIntensity: 1.2 }),
-  bio: new THREE.MeshStandardMaterial({ color: 0x1e4a2c, roughness: 0.4, metalness: 0.1, emissive: 0x22ff88, emissiveIntensity: 0.55 }),
+  terrain: (() => {
+    const m = applyDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0, transparent: false, map: pbrAlbedo('sand'), normalMap: pbrNormal('sand') as any }), 0.09, 0.52, 0, 0);
+    (m as any).normalScale = new THREE.Vector2(0.85, 0.85); m.envMapIntensity = 0.30; return m;
+  })(),
+  concrete: std(0xdeded6, 0.92, 0.04, 0.48, 0.85, 0.38, 'concrete' as any),
+  concreteDark: std(0x6a6e6a, 0.90, 0.06, 0.48, 0.80, 0.40, 'concrete' as any),
+  metal: std(0x9aa0a8, 0.32, 0.68, 0.55, 0.50, 0.55, 'metal' as any),
+  rust: std(0x7a4a2e, 0.78, 0.38, 0.42, 0.85, 0.30, 0.65, 'rust' as any),
+  amber: std(0xc47a18, 0.62, 0.28, 0.28, 0.40, 0, 0),
+  green: std(0x4a6b4e, 0.80, 0.16, 0.26, 0.45, 0.36),
+  wood: std(0x8a6e52, 0.82, 0.06, 0.42, 0.60, 0.62),
+  plastic: std(0x6a7582, 0.48, 0.10, 0.50, 0.60, 0, 0),
+  black: new THREE.MeshStandardMaterial({ color: 0x0c0d0e, roughness: 0.32, metalness: 0.92, envMapIntensity: 1.1 }),
+  irid: new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.22, metalness: 1, envMapIntensity: 1.35 }),
+  bio: new THREE.MeshStandardMaterial({ color: 0x1e4a2c, roughness: 0.38, metalness: 0.12, emissive: 0x22ff88, emissiveIntensity: 0.65 }),
   screen: new THREE.MeshBasicMaterial({ color: 0x3dffa8 }),
   screenOff: new THREE.MeshStandardMaterial({ color: 0x0a1410, roughness: 0.2 }),
   lampOn: new THREE.MeshBasicMaterial({ color: 0xffd9a0 }),
   lampOff: new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.6 }),
-  lampEmerg: new THREE.MeshStandardMaterial({ color: 0x300808, emissive: 0xff2010, emissiveIntensity: 0.9 }),
-  skin: new THREE.MeshStandardMaterial({ color: 0xc9a58a, roughness: 0.8 }),
+  lampEmerg: new THREE.MeshStandardMaterial({ color: 0x300808, emissive: 0xff2010, emissiveIntensity: 0.95 }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xc9a58a, roughness: 0.78 }),
   glow: new THREE.MeshBasicMaterial({ color: 0xff8a2a }),
   red: new THREE.MeshBasicMaterial({ color: 0xff2a1a }),
-  explosive: std(0x9a2a1c, 0.6, 0.4, 0.5, 0.5),
-  door: std(0x555a50, 0.6, 0.6, 0.35),
-  panel: std(0x7f8280, 0.95, 0.02, 0.25, 0.8),
+  explosive: std(0x9a2a1c, 0.58, 0.42, 0.48, 0.55, 0.52, 0.45),
+  door: std(0x555a50, 0.58, 0.62, 0.32, 0.45, 0.65),
+  panel: std(0x7f8280, 0.92, 0.04, 0.22, 0.85, 0.48),
 };
 
 // ---------- Световые пятна под лампами ----------
@@ -144,29 +293,53 @@ export function box(mat: THREE.Material, sx: number, sy: number, sz: number, x =
   return m;
 }
 
-// ---------- Небо ----------
+// ---------- Небо — AAA: солнце с короной + высотный туман + мерцающие звёзды ----------
 export function makeSky() {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { uTop: { value: new THREE.Color(0x335566) }, uHor: { value: new THREE.Color(0x889088) }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 0.8, 0.5) }, uNight: { value: 0 } },
+    uniforms: {
+      uTop: { value: new THREE.Color(0x335566) }, uHor: { value: new THREE.Color(0x889088) },
+      uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 0.8, 0.5) }, uNight: { value: 0 },
+      uTime: { value: 0 },
+    },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w; }',
-    fragmentShader: `varying vec3 vDir; uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSun; uniform vec3 uSunCol; uniform float uNight;
+    fragmentShader: `varying vec3 vDir; uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSun; uniform vec3 uSunCol; uniform float uNight; uniform float uTime;
       float h(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float noise(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5); }
       void main(){
         float t = clamp(vDir.y, 0.0, 1.0);
         vec3 c = mix(uHor, uTop, pow(t, 0.55));
-        if (vDir.y < 0.0) c = mix(uHor, uHor * 0.6, clamp(-vDir.y * 4.0, 0.0, 1.0));
-        float s = max(dot(normalize(vDir), normalize(uSun)), 0.0);
-        c += uSunCol * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.35 + pow(s, 3.0) * 0.2);
+        // высотный туман — горизонт светлее, лёгкий градиент
+        c = mix(c, uHor * 1.15, smoothstep(0.0, 0.18, t) * 0.35);
+        if (vDir.y < 0.0) c = mix(uHor, uHor * 0.55, clamp(-vDir.y * 4.0, 0.0, 1.0));
+        // солнце AAA — диск + корона + рассеяние
+        vec3 sDir = normalize(uSun);
+        float s = max(dot(normalize(vDir), sDir), 0.0);
+        float sunDisk = step(0.9995, s) * (1.0 - uNight * 0.95);
+        float corona = pow(s, 120.0) * 0.85 + pow(s, 14.0) * 0.45 + pow(s, 3.5) * 0.18;
+        c += uSunCol * (sunDisk * 1.2 + corona) * (1.0 - uNight * 0.7);
+        // лёгкая облачность — procedural (только днём, полупрозрачно)
+        float cloud = 0.0;
+        if (uNight < 0.5) {
+          vec2 cu = vDir.xz / max(0.35, abs(vDir.y));
+          float n = noise(cu * 0.08 + uTime * 0.005) * 0.5 + noise(cu * 0.16) * 0.3 + noise(cu * 0.32) * 0.2;
+          cloud = smoothstep(0.55, 0.78, n) * smoothstep(0.05, 0.35, vDir.y) * (1.0 - uNight) * 0.18;
+          c = mix(c, vec3(1.08,1.06,1.02), cloud);
+        }
+        // звёзды — мерцание по времени
         vec3 sp = floor(normalize(vDir) * 260.0);
-        float st = step(0.9965, h(sp)) * uNight * smoothstep(0.02, 0.3, vDir.y);
-        c += vec3(st);
+        float hs = h(sp);
+        float tw = 0.85 + 0.15 * sin(uTime * 1.7 + hs * 6.28);
+        float st = step(0.9965, hs) * uNight * smoothstep(0.02, 0.30, vDir.y) * tw;
+        // млечный путь — слабая полоса
+        float milky = pow(max(0.0, dot(normalize(vDir), vec3(0.3,0.6,0.2))), 18.0) * uNight * 0.08;
+        c += vec3(st) + vec3(milky * 0.6, milky * 0.7, milky);
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(4000, 24, 16), mat);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(4000, 32, 20), mat);
   mesh.frustumCulled = false; mesh.renderOrder = -10;
   return mesh;
 }
@@ -220,7 +393,7 @@ export function buildLandmark(l: LandmarkSpec): THREE.Group {
 
 // ---------- Частицы ----------
 export class Particles {
-  max = 700; n = 0;
+  max = 1200; n = 0;
   pos: Float32Array; col: Float32Array; vel: Float32Array; life: Float32Array; maxLife: Float32Array; base: Float32Array; grav: Float32Array;
   points: THREE.Points;
   constructor(scene: THREE.Scene) {
@@ -264,18 +437,18 @@ export class Particles {
   }
 }
 
-// ---------- Цикл дня и ночи ----------
 interface SkyKey { h: number; top: number; hor: number; sun: number; sunI: number; hs: number; hg: number; hi: number; night: number }
 const KEYS: SkyKey[] = [
-  { h: 0, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
-  { h: 5, top: 0x04060a, hor: 0x10181e, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
-  { h: 6.8, top: 0x2a3a48, hor: 0xc08050, sun: 0xffb070, sunI: 1.4, hs: 0x607080, hg: 0x2a2018, hi: 0.7, night: 0.3 },
-  { h: 9, top: 0x5a7880, hor: 0x9aa8a0, sun: 0xfff0d8, sunI: 2.6, hs: 0xa0b0b8, hg: 0x4a4a40, hi: 1.0, night: 0 },
-  { h: 15, top: 0x5a7880, hor: 0x9aa8a0, sun: 0xfff0d8, sunI: 2.6, hs: 0xa0b0b8, hg: 0x4a4a40, hi: 1.0, night: 0 },
-  { h: 18, top: 0x2a3440, hor: 0xd08a48, sun: 0xff9a50, sunI: 2.0, hs: 0x806858, hg: 0x2a2420, hi: 0.75, night: 0.1 },
-  { h: 20, top: 0x10161e, hor: 0x5a4038, sun: 0x905848, sunI: 0.8, hs: 0x403a50, hg: 0x1a1612, hi: 0.8, night: 0.7 },
-  { h: 22, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
-  { h: 24, top: 0x04060a, hor: 0x0e1418, sun: 0x7a8ab0, sunI: 0.4, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.95, night: 1 },
+  // Fallout-пустыня: тёплый день — голубой верх, песочный горизонт, жёсткое солнце
+  { h: 0, top: 0x0a0f1a, hor: 0x1a1e28, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
+  { h: 5, top: 0x10182a, hor: 0x253040, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
+  { h: 6.8, top: 0x5a6a82, hor: 0xd9a86a, sun: 0xffb86a, sunI: 1.6, hs: 0x7a8a9a, hg: 0x3a3020, hi: 0.75, night: 0.25 },
+  { h: 9, top: 0x7ba0c0, hor: 0xe8d5a8, sun: 0xfff2d0, sunI: 3.2, hs: 0xb8c8d8, hg: 0x8a7a58, hi: 1.0, night: 0 },
+  { h: 15, top: 0x7ba0c0, hor: 0xe8d5a8, sun: 0xfff2d0, sunI: 3.2, hs: 0xb8c8d8, hg: 0x8a7a58, hi: 1.0, night: 0 },
+  { h: 18.2, top: 0x5a6a82, hor: 0xe8a86a, sun: 0xffb070, sunI: 2.4, hs: 0x8a7a6a, hg: 0x4a3a28, hi: 0.88, night: 0.08 },
+  { h: 20, top: 0x1a1e3a, hor: 0x6a3a32, sun: 0x904848, sunI: 0.7, hs: 0x403a50, hg: 0x1a1612, hi: 0.8, night: 0.72 },
+  { h: 22, top: 0x0a0f1a, hor: 0x1a1e28, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
+  { h: 24, top: 0x0a0f1a, hor: 0x1a1e28, sun: 0x8a9ab8, sunI: 0.35, hs: 0x3a4a68, hg: 0x161a1e, hi: 0.9, night: 1 },
 ];
 const _a = new THREE.Color(), _b = new THREE.Color();
 export function skyAt(hour: number) {
