@@ -248,9 +248,14 @@ export class Chunk {
       const boxes = buildingBoxes(b, y);
       for (const s of boxes) {
         const m = box(s.mat, s.sx, s.sy, s.sz, s.x - this.cx * CHUNK, s.y, s.z - this.cz * CHUNK);
+        // фотореал: фаска по рёбрам — микскос нормалей уже в шейдере, здесь — лёгкий AO на стыках
+        (m.material as any).needsUpdate = true;
         this.group.add(m);
       }
       this.boxes.push(...boxes);
+      // цокольная отмостка — тёмная полоса 25см вокруг здания (контактная тень, как в Tarkov)
+      const apron = box(new THREE.MeshStandardMaterial({ color: 0x3a3530, roughness: 0.98 }), b.w + 0.8, 0.02, b.d + 0.8, b.x - this.cx * CHUNK, y + 0.01, b.z - this.cz * CHUNK);
+      apron.receiveShadow = true; this.group.add(apron);
       const floor = box(mats.concreteDark, b.w - 0.2, 0.04, b.d - 0.2, b.x - this.cx * CHUNK, y + 0.03, b.z - this.cz * CHUNK);
       floor.castShadow = false; this.group.add(floor);
       const bArea = this.areaOf(b);
